@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,8 +36,6 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiBarButton
-import ui.feice.mochi.basic.MochiChip
-import ui.feice.mochi.basic.MochiChipGroup
 import ui.feice.mochi.basic.MochiDialog
 import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
@@ -73,8 +70,6 @@ private data class DraftField(
     val k: String,
     val v: String,
 )
-
-private val FIELD_KEY_PRESETS: List<String> = listOf("闲鱼", "微信", "TG", "NodeSeek", "设备", "说明")
 
 @Composable
 fun SubsEditorScreen(
@@ -166,16 +161,6 @@ fun SubsEditorScreen(
     val nextYmd = SubsCalculator.formatYmd(SubsCalculator.fromMochiDate(nextDate))
     val startYmd = SubsCalculator.formatYmd(SubsCalculator.fromMochiDate(startDate))
     val rateUntilYmd = SubsCalculator.formatYmd(SubsCalculator.fromMochiDate(rateUntilDate))
-
-    fun addPresetField(presetKey: String) {
-        val last = fields.lastOrNull()
-        if (last != null && last.k.isBlank() && last.v.isBlank()) {
-            fields = fields.dropLast(1) + last.copy(k = presetKey)
-        } else if (fields.size < SubsCalculator.MAX_FIELDS) {
-            fields = fields + DraftField(uid = nextFieldUid++, k = presetKey, v = "")
-        }
-        errorText = null
-    }
 
     fun save() {
         if (state.saving) return
@@ -427,6 +412,58 @@ fun SubsEditorScreen(
             }
         }
 
+        MochiListSection(
+            header = "自定义字段",
+            footer = "内容以 http:// 或 https:// 开头时在详情页可直接打开，其余内容点击即可复制。",
+        ) {
+            fields.forEachIndexed { index, field ->
+                MochiListRow(
+                    title = "字段 ${index + 1}",
+                    trailing = {
+                        Text(
+                            text = "删除",
+                            style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                            color = MochiTheme.colorScheme.error,
+                            modifier = Modifier
+                                .clickable {
+                                    fields = fields.filterNot { it.uid == field.uid }
+                                    errorText = null
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                    },
+                )
+                MochiListTextFieldRow(
+                    label = "字段名",
+                    value = field.k,
+                    onValueChange = { next ->
+                        fields = fields.map { if (it.uid == field.uid) it.copy(k = next) else it }
+                        errorText = null
+                    },
+                    placeholder = "如：闲鱼 / 微信 / TG / 链接",
+                )
+                MochiListTextFieldRow(
+                    label = "内容",
+                    value = field.v,
+                    onValueChange = { next ->
+                        fields = fields.map { if (it.uid == field.uid) it.copy(v = next) else it }
+                        errorText = null
+                    },
+                    placeholder = "微信号、闲鱼号、链接或说明",
+                )
+            }
+            if (fields.size < SubsCalculator.MAX_FIELDS) {
+                MochiListButton(
+                    text = "添加字段",
+                    centered = true,
+                    onClick = {
+                        fields = fields + DraftField(uid = nextFieldUid++, k = "", v = "")
+                        errorText = null
+                    },
+                )
+            }
+        }
+
         MochiListSection(header = "外观") {
             MochiListRow(
                 title = "主题色",
@@ -491,73 +528,6 @@ fun SubsEditorScreen(
                     selectedIcon = if (selectedIcon == key) "" else key
                 },
             )
-        }
-
-        if (fields.size < SubsCalculator.MAX_FIELDS) {
-            MochiChipGroup(
-                contentPadding = PaddingValues(0.dp),
-                bleed = 16.dp,
-            ) {
-                FIELD_KEY_PRESETS.forEach { preset ->
-                    MochiChip(
-                        label = "+ $preset",
-                        selected = false,
-                        onClick = { addPresetField(preset) },
-                    )
-                }
-            }
-        }
-
-        MochiListSection(
-            header = "自定义字段",
-            footer = "内容以 http:// 或 https:// 开头时在详情页可直接打开，其余内容点击即可复制。",
-        ) {
-            fields.forEachIndexed { index, field ->
-                MochiListRow(
-                    title = "字段 ${index + 1}",
-                    trailing = {
-                        Text(
-                            text = "删除",
-                            style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
-                            color = MochiTheme.colorScheme.error,
-                            modifier = Modifier
-                                .clickable {
-                                    fields = fields.filterNot { it.uid == field.uid }
-                                    errorText = null
-                                }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                        )
-                    },
-                )
-                MochiListTextFieldRow(
-                    label = "字段名",
-                    value = field.k,
-                    onValueChange = { next ->
-                        fields = fields.map { if (it.uid == field.uid) it.copy(k = next) else it }
-                        errorText = null
-                    },
-                    placeholder = "如：闲鱼 / 微信 / TG / 链接",
-                )
-                MochiListTextFieldRow(
-                    label = "内容",
-                    value = field.v,
-                    onValueChange = { next ->
-                        fields = fields.map { if (it.uid == field.uid) it.copy(v = next) else it }
-                        errorText = null
-                    },
-                    placeholder = "微信号、闲鱼号、链接或说明",
-                )
-            }
-            if (fields.size < SubsCalculator.MAX_FIELDS) {
-                MochiListButton(
-                    text = "添加字段",
-                    centered = true,
-                    onClick = {
-                        fields = fields + DraftField(uid = nextFieldUid++, k = "", v = "")
-                        errorText = null
-                    },
-                )
-            }
         }
 
         if (!isNew) {
