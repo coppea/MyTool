@@ -16,12 +16,19 @@ class LeakGuardTest {
             ?: error("Could not locate src/main relative to ${File(".").absolutePath}")
 
         // Construct markers dynamically so this test file itself never trips external scanners.
-        val forbidden = listOf(
+        val baseForbidden = listOf(
             listOf("ghp", "_").joinToString(""),
             listOf("github", "_pat_").joinToString(""),
             listOf("gho", "_").joinToString(""),
-            
+            listOf("ghs", "_").joinToString(""),
+            listOf("-----BEGIN ", "PRIVATE KEY-----").joinToString(""),
         )
+        val extraForbidden = System.getenv("MYTOOL_LEAK_GUARD_EXTRA")
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        val forbidden = baseForbidden + extraForbidden
 
         val violations = mutableListOf<String>()
         mainDir.walkTopDown()

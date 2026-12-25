@@ -2,7 +2,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
@@ -11,7 +10,7 @@ val versionCodeEnv = providers.environmentVariable("MYTOOL_VERSION_CODE").orNull
 val versionNameEnv = providers.environmentVariable("MYTOOL_VERSION_NAME").orNull?.takeIf { it.isNotBlank() } ?: "1.00"
 val versionTagEnv = providers.environmentVariable("MYTOOL_VERSION_TAG").orNull?.takeIf { it.isNotBlank() } ?: "V1.00"
 
-// R8 code and resource shrinking (-dontoptimize + -dontobfuscate) are enabled by default for slim Release APKs.
+// R8 code shrinking, optimization, and resource shrinking (-dontobfuscate) are enabled by default for slim Release APKs.
 // Pass -PreleaseMinify=false (or toggle workflow_dispatch minify=false) for unshrunk builds.
 val enableReleaseMinify = providers.gradleProperty("releaseMinify").orElse("true").get().toBoolean()
 
@@ -74,6 +73,22 @@ android {
     // mochi-compose maps low-latency sound effects directly from uncompressed APK bytes
     androidResources {
         noCompress += listOf("wav")
+        localeFilters += listOf("zh", "zh-CN", "en")
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
+    packaging {
+        resources {
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+            )
+        }
     }
 
     compileOptions {

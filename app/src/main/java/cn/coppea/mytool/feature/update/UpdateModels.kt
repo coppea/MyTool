@@ -7,6 +7,7 @@ import java.util.Locale
 
 const val UPDATE_RELEASE_API = "https://api.github.com/repos/coppea/MyTool/releases/latest"
 const val UPDATE_ALLOWED_ASSET_PREFIX = "https://api.github.com/repos/coppea/MyTool/"
+const val UPDATE_ALLOWED_DOWNLOAD_PREFIX = "https://github.com/coppea/MyTool/releases/download/"
 const val UPDATE_APK_ASSET_NAME = "mytool-latest.apk"
 
 enum class UpdateVerdict {
@@ -113,6 +114,7 @@ object UpdateLogic {
     internal data class ReleaseAssetDto(
         val name: String = "",
         val url: String = "",
+        @SerialName("browser_download_url") val browserDownloadUrl: String = "",
         val size: Long = 0L,
     )
 
@@ -194,7 +196,8 @@ object UpdateLogic {
             ?: dto.assets.firstOrNull { it.name == UPDATE_APK_ASSET_NAME }
             ?: throw UpdateApiException("最新 Release 里没有 $expectedAssetName")
 
-        if (!isValidDownloadUrl(asset.url)) {
+        val downloadUrl = asset.browserDownloadUrl.trim().ifEmpty { asset.url.trim() }
+        if (!isValidDownloadUrl(downloadUrl)) {
             throw UpdateApiException("Release 下载地址不在允许的仓库域名下")
         }
 
@@ -202,7 +205,7 @@ object UpdateLogic {
         return ReleaseInfo(
             tag = tag,
             versionCode = meta?.versionCode ?: tagToBuild(tag),
-            assetUrl = asset.url.trim(),
+            assetUrl = downloadUrl,
             size = meta?.size?.takeIf { it > 0L } ?: asset.size.coerceAtLeast(0L),
             sha256 = meta?.sha256.orEmpty(),
             buildSha = meta?.buildSha.orEmpty(),
@@ -210,8 +213,11 @@ object UpdateLogic {
         )
     }
 
-    fun isValidDownloadUrl(url: String): Boolean =
-        url.trim().startsWith(UPDATE_ALLOWED_ASSET_PREFIX)
+    fun isValidDownloadUrl(url: String): Boolean {
+        val clean = url.trim()
+        return clean.startsWith(UPDATE_ALLOWED_DOWNLOAD_PREFIX) ||
+            clean.startsWith(UPDATE_ALLOWED_ASSET_PREFIX)
+    }
 
     fun safeApkFileName(tag: String): String {
         val clean = tag.trim().replace(SAFE_TAG_RE, "").replace("..", "")

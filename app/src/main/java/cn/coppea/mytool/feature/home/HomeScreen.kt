@@ -144,10 +144,6 @@ fun HomeScreen(
                     .combinedClickable(
                         onClick = {
                             if (updateState.checking) return@combinedClickable
-                            if (!updateState.hasToken) {
-                                updateSheet.show()
-                                return@combinedClickable
-                            }
                             scope.launch {
                                 updateStore.checkAndAutoDownload(silent = false)
                                     .onSuccess { outcome ->
@@ -174,7 +170,7 @@ fun HomeScreen(
                                     }
                                     .onFailure { err ->
                                         toast.show("检查更新失败", subtitle = err.message)
-                                        if (err is UpdateApiException && (err.statusCode == 401 || err.statusCode == 404)) {
+                                        if (err is UpdateApiException && (err.statusCode == 401 || err.statusCode == 403)) {
                                             updateSheet.show()
                                         }
                                     }

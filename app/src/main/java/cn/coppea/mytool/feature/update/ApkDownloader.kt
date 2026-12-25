@@ -7,7 +7,7 @@ import android.net.Uri
 import android.os.Environment
 
 interface ApkDownloader {
-    fun enqueue(url: String, token: String, fileName: String, replaceId: Long?): Result<Long>
+    fun enqueue(url: String, token: String = "", fileName: String, replaceId: Long?): Result<Long>
     fun queryStatus(downloadId: Long, tag: String): ApkDownloadStatus
     fun openSystemDownloads(): Boolean
 }
@@ -34,7 +34,6 @@ class SystemApkDownloader(
         val cleanToken = token.trim()
         val cleanName = fileName.trim()
 
-        require(cleanToken.isNotEmpty()) { "缺少 GitHub Token" }
         require(UpdateLogic.isValidDownloadUrl(cleanUrl)) { "下载地址不合法" }
         require(
             cleanName.isNotEmpty() &&
@@ -53,8 +52,12 @@ class SystemApkDownloader(
         }
 
         val req = DownloadManager.Request(Uri.parse(cleanUrl)).apply {
-            addRequestHeader("Authorization", "Bearer $cleanToken")
-            addRequestHeader("Accept", "application/octet-stream")
+            if (cleanUrl.startsWith(UPDATE_ALLOWED_ASSET_PREFIX)) {
+                if (cleanToken.isNotEmpty()) {
+                    addRequestHeader("Authorization", "Bearer $cleanToken")
+                }
+                addRequestHeader("Accept", "application/octet-stream")
+            }
             setMimeType("application/vnd.android.package-archive")
             setTitle("MyTool 更新包")
             setDescription("下载完成后点通知打开安装")
@@ -131,7 +134,7 @@ class SystemApkDownloader(
         DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "文件已存在"
         DownloadManager.ERROR_HTTP_DATA_ERROR -> "网络传输中断"
         401 -> "Token 无效或已过期"
-        404 -> "安装包不存在或无读取权限"
+        404 -> "安装包不存在或已清理"
         else -> "下载失败（错误码 $reason）"
     }
 }

@@ -1,7 +1,7 @@
 name: Build Android APK
 
 concurrency:
-  group: ${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 on:
@@ -11,6 +11,9 @@ on:
       - '**.md'
       - '.gitignore'
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
   workflow_dispatch:
     inputs:
       minify:
@@ -44,8 +47,8 @@ jobs:
           gradle-version: '9.3.0'
           cache-read-only: true
 
-      - name: 运行 Release 单测
-        run: gradle --no-daemon --no-configuration-cache testReleaseUnitTest
+      - name: 运行 Release 单测与 Lint
+        run: gradle --no-daemon testReleaseUnitTest lintRelease
 
   build:
     name: 单测、打包与发布签名 APK
@@ -146,6 +149,7 @@ jobs:
             exit 0
           fi
           gh release upload "$TAG" "$ASSET" --clobber
+          gh release edit "$TAG" --notes "$NOTES"
 
       - name: 清理旧 Release（只留最近 10 个）
         if: steps.publish.outcome == 'success'

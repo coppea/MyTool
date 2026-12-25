@@ -1,5 +1,4 @@
-# Self-use app: keep R8 code/resource shrinking for slim APKs, skip optimization & obfuscation for faster CI & readable stack traces
--dontoptimize
+# Self-use app: keep R8 code shrinking, optimization, and resource shrinking; skip obfuscation for readable stack traces
 -dontobfuscate
 
 # Kotlinx Serialization

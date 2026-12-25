@@ -148,9 +148,6 @@ class UpdateStore(
                 configError = null,
                 authError = false,
                 checkError = null,
-                checkedOnce = false,
-                release = null,
-                verdict = UpdateVerdict.UNKNOWN,
             )
         }
     }
@@ -164,7 +161,7 @@ class UpdateStore(
         if (startupCheckDone) return null
         startupCheckDone = true
         val snapshot = _state.value
-        if (!snapshot.hasToken || !snapshot.autoCheck) return null
+        if (!snapshot.autoCheck) return null
         return checkAndAutoDownload(silent = true).getOrNull()
     }
 
@@ -210,16 +207,6 @@ class UpdateStore(
             _state.update { it.copy(configError = msg, checkError = if (silent) null else msg) }
             return Result.failure(e)
         }
-        if (token.isEmpty()) {
-            _state.update {
-                it.copy(
-                    hasToken = false,
-                    authError = !silent,
-                    checkError = if (silent) null else "请先配置 GitHub 只读 Token",
-                )
-            }
-            return Result.failure(UpdateApiException("请先配置 GitHub 只读 Token", 401))
-        }
 
         _state.update {
             it.copy(
@@ -248,7 +235,7 @@ class UpdateStore(
                 }
             }
             .onFailure { err ->
-                val isAuth = err is UpdateApiException && (err.statusCode == 401 || err.statusCode == 404)
+                val isAuth = err is UpdateApiException && err.statusCode == 401
                 _state.update {
                     it.copy(
                         checking = false,
@@ -267,9 +254,6 @@ class UpdateStore(
             scoped.get(KEY_TOKEN).orEmpty().trim()
         } catch (e: Exception) {
             return Result.failure(e)
-        }
-        if (token.isEmpty()) {
-            return Result.failure(UpdateApiException("请先配置 GitHub 只读 Token", 401))
         }
 
         val fileName = UpdateLogic.safeApkFileName(release.tag)

@@ -21,25 +21,25 @@ import org.junit.Test
 
 class GistTest {
 
-    private val sampleMihomoConfig = """
+    private val realMihomoSample = """
         # 以下修改自定义
         proxies:
           # 主分组
-          - {type: ss, name: node-a, server: 1.1.1.1, port: 20001, udp: true, password: "j", cipher: aes-256-gcm}
-          - {type: ss, name: node-b, server: 1.2.3.4, port: 20001, udp: true, password: "rug", cipher: aes-256-gcm}
+          - {type: ss, name: node-sg, server: 198.51.100.1, port: 8388, udp: true, password: "j", cipher: aes-256-gcm}
+          - {type: ss, name: node-us, server: 198.51.100.2, port: 8388, udp: true, password: "rug", cipher: aes-256-gcm}
 
           # 备用分组
-          - {type: ss, name: node-c, server: 1.2.3.4, port: 20001, udp: true, password: "1tr", cipher: aes-256-gcm}
+          - {type: ss, name: node-hk-b, server: 198.51.100.3, port: 8388, udp: true, password: "1tr", cipher: aes-256-gcm}
 
-          # 示例节点A，每月100G
-          - {"type":"vless","name":"node-d","server":"1.2.3.4","port":20002,"uuid":"123e4567-e89b-12d3-a456-426614174000","udp":true,"tls":true,"flow":"xtls-rprx-vision","servername":"example.com","client-fingerprint":"chrome","reality-opts":{"public-key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","short-id":"000000000001","support-x25519mlkem768":true}}
+          # 香港节点示例
+          - {"type":"vless","name":"node-hk-a","server":"198.51.100.4","port":8443,"uuid":"123e4567-e89b-12d3-a456-426614174000","udp":true,"tls":true,"flow":"xtls-rprx-vision","servername":"sni.example.com","client-fingerprint":"chrome","reality-opts":{"public-key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","short-id":"0123456789ab","support-x25519mlkem768":true}}
 
         # 锚点，用于简化配置
-        names1: &name1 "node-d"
-        names2: &name2 "node-c"
-        names3: &name3 "node-a"
-        names4: &name4 "node-b"
-        #names5: &name5 "node-e"
+        names1: &name1 "node-hk-a"
+        names2: &name2 "node-hk-b"
+        names3: &name3 "node-sg"
+        names4: &name4 "node-us"
+        #names5: &name5 "node-us-b"
 
         # 以上修改自定义
 
@@ -56,7 +56,7 @@ class GistTest {
           - { name: 默认, type: select, proxies: [自动回退,*name1,*name3,*name4,*name2]}
           - { name: 自动回退, <<: *pf, proxies: [*name1,*name2,*name3,*name4,自动选择]}
           - { name: AI, <<: *pf, proxies: [*name3,*name4,*name2]}
-          - { name: 视频, <<: *pf, proxies: [*name1,*name2,*name3,*name4,自动选择]}
+          - { name: 油管, <<: *pf, proxies: [*name1,*name2,*name3,*name4,自动选择]}
           - { name: 其他, <<: *pr}
           - { name: 自动选择, <<: *pg, include-all: true, exclude-type: direct, tolerance: 10}
 
@@ -94,23 +94,23 @@ class GistTest {
 
     @Test
     fun parsesRealMihomoConfigAndIgnoresTemplateAnchors() {
-        assertTrue(MihomoConfigPatcher.isMihomoConfig(sampleMihomoConfig))
+        assertTrue(MihomoConfigPatcher.isMihomoConfig(realMihomoSample))
         assertFalse(MihomoConfigPatcher.isMihomoConfig("#EXTM3U\nhttps://example.com/live.m3u8"))
 
-        val doc = MihomoConfigPatcher.parse(sampleMihomoConfig)
+        val doc = MihomoConfigPatcher.parse(realMihomoSample)
         assertEquals(4, doc.proxies.size)
-        assertEquals(listOf("node-a", "node-b", "node-c", "node-d"), doc.proxies.map { it.name })
+        assertEquals(listOf("node-sg", "node-us", "node-hk-b", "node-hk-a"), doc.proxies.map { it.name })
         assertEquals("主分组", doc.proxies[0].comment)
         assertEquals("vless", doc.proxies[3].type)
         assertTrue(doc.proxies[3].isJsonStyle)
-        assertEquals(20002, doc.proxies[3].port)
+        assertEquals(8443, doc.proxies[3].port)
 
         // Only scalar name anchors, NOT pp / pr / pg / pf.
         assertEquals(5, doc.anchors.size)
         assertEquals(listOf("name1", "name2", "name3", "name4", "name5"), doc.anchors.map { it.alias })
         assertTrue(doc.anchors[0].enabled)
         assertFalse(doc.anchors[4].enabled)
-        assertEquals("node-e", doc.anchors[4].target)
+        assertEquals("node-us-b", doc.anchors[4].target)
 
         // 6 active + 5 commented regional groups
         assertEquals(11, doc.groups.size)
@@ -118,44 +118,44 @@ class GistTest {
         assertEquals(5, doc.groups.count { !it.enabled && it.isRegional })
         assertEquals(listOf("*name3", "*name4", "*name2"), doc.groups[2].members)
 
-        val jumps = MihomoConfigPatcher.findSectionLines(sampleMihomoConfig).map { it.key }
+        val jumps = MihomoConfigPatcher.findSectionLines(realMihomoSample).map { it.key }
         assertTrue(jumps.containsAll(listOf("proxies", "anchors", "groups", "rules", "dns")))
     }
 
     @Test
     fun surgicalPatchesPreserveStaticTailVerbatim() {
-        val originalTail = sampleMihomoConfig.substring(sampleMihomoConfig.indexOf("rules:"))
+        val originalTail = realMihomoSample.substring(realMihomoSample.indexOf("rules:"))
 
         // 1. Toggle proxy off
-        val doc1 = MihomoConfigPatcher.parse(sampleMihomoConfig)
-        val toggled = MihomoConfigPatcher.toggleProxyEnabled(sampleMihomoConfig, doc1.proxies[0], false)
-        assertTrue(toggled.contains("  # - {type: ss, name: node-a"))
+        val doc1 = MihomoConfigPatcher.parse(realMihomoSample)
+        val toggled = MihomoConfigPatcher.toggleProxyEnabled(realMihomoSample, doc1.proxies[0], false)
+        assertTrue(toggled.contains("  # - {type: ss, name: node-sg"))
         assertTrue(toggled.endsWith(originalTail))
         val issuesAfterDisable = MihomoConfigPatcher.validate(toggled)
         assertTrue(issuesAfterDisable.any { it.message.contains("name3") })
 
         // 2. Rename proxy and sync anchors
         val renamed = MihomoConfigPatcher.updateProxy(
-            content = sampleMihomoConfig,
+            content = realMihomoSample,
             item = doc1.proxies[3],
-            newName = "node-d-renamed",
-            newServer = "9.9.9.9",
+            newName = "node-hk-new",
+            newServer = "198.51.100.9",
             newPort = 443,
-            newComment = "示例节点A200G",
+            newComment = "香港节点示例2",
             syncAnchors = true,
         )
-        assertTrue(renamed.contains("\"name\":\"node-d-renamed\""))
-        assertTrue(renamed.contains("\"server\":\"9.9.9.9\""))
+        assertTrue(renamed.contains("\"name\":\"node-hk-new\""))
+        assertTrue(renamed.contains("\"server\":\"198.51.100.9\""))
         assertTrue(renamed.contains("\"port\":443"))
-        assertTrue(renamed.contains("names1: &name1 \"node-d-renamed\""))
-        assertTrue(renamed.contains("# 示例节点A200G"))
+        assertTrue(renamed.contains("names1: &name1 \"node-hk-new\""))
+        assertTrue(renamed.contains("# 香港节点示例2"))
         assertTrue(renamed.contains("\"public-key\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\""))
         assertTrue(renamed.endsWith(originalTail))
 
         // 3. Reorder group members
         val aiGroup = doc1.groups.first { it.name == "AI" }
         val reordered = MihomoConfigPatcher.updateGroupMembers(
-            sampleMihomoConfig,
+            realMihomoSample,
             aiGroup,
             listOf("*name2", "*name3", "*name4"),
         )
@@ -164,21 +164,21 @@ class GistTest {
 
         // 4. Toggle regional group on
         val hkGroup = doc1.groups.first { it.name == "香港" }
-        val regionalOn = MihomoConfigPatcher.toggleGroupEnabled(sampleMihomoConfig, hkGroup, true)
+        val regionalOn = MihomoConfigPatcher.toggleGroupEnabled(realMihomoSample, hkGroup, true)
         assertTrue(regionalOn.contains("  - { name: 香港,"))
         assertTrue(regionalOn.endsWith(originalTail))
 
         // 5. Anchor rebind & toggle
         val a5 = doc1.anchors.first { it.alias == "name5" }
-        val a5On = MihomoConfigPatcher.toggleAnchorEnabled(sampleMihomoConfig, a5, true)
-        assertTrue(a5On.contains("names5: &name5 \"node-e\""))
-        val a5Rebound = MihomoConfigPatcher.updateAnchorTarget(a5On, MihomoConfigPatcher.parse(a5On).anchors[4], "node-a")
-        assertTrue(a5Rebound.contains("names5: &name5 \"node-a\""))
+        val a5On = MihomoConfigPatcher.toggleAnchorEnabled(realMihomoSample, a5, true)
+        assertTrue(a5On.contains("names5: &name5 \"node-us-b\""))
+        val a5Rebound = MihomoConfigPatcher.updateAnchorTarget(a5On, MihomoConfigPatcher.parse(a5On).anchors[4], "node-sg")
+        assertTrue(a5Rebound.contains("names5: &name5 \"node-sg\""))
         assertTrue(a5Rebound.endsWith(originalTail))
 
         // 6. Add anchor
-        val withAnchor = MihomoConfigPatcher.addAnchor(sampleMihomoConfig, "names6", "name6", "node-d")
-        assertTrue(withAnchor.contains("names6: &name6 \"node-d\""))
+        val withAnchor = MihomoConfigPatcher.addAnchor(realMihomoSample, "names6", "name6", "node-hk-a")
+        assertTrue(withAnchor.contains("names6: &name6 \"node-hk-a\""))
         assertTrue(withAnchor.endsWith(originalTail))
     }
 
@@ -188,7 +188,7 @@ class GistTest {
             "ss://YWVzLTI1Ni1nY206cGFzczEyMw@203.0.113.10:8388#jp-test"
 
         val inserted = MihomoConfigPatcher.insertProxiesFromShareLinks(
-            sampleMihomoConfig,
+            realMihomoSample,
             sampleLink,
             comment = "日本测试",
         ).getOrThrow()
@@ -197,30 +197,30 @@ class GistTest {
         assertTrue(inserted.first.contains("\"name\":\"jp-test\""))
         assertTrue(inserted.first.contains("\"server\":\"203.0.113.10\""))
 
-        val doc = MihomoConfigPatcher.parse(sampleMihomoConfig)
+        val doc = MihomoConfigPatcher.parse(realMihomoSample)
         val replaced = MihomoConfigPatcher.replaceProxyFromShareLink(
-            sampleMihomoConfig,
-            doc.proxies[0], // node-a
+            realMihomoSample,
+            doc.proxies[0], // node-sg
             sampleLink,
         ).getOrThrow()
-        assertEquals("node-a", replaced.second)
-        assertTrue(replaced.first.contains("\"name\":\"node-a\""))
+        assertEquals("node-sg", replaced.second)
+        assertTrue(replaced.first.contains("\"name\":\"node-sg\""))
         assertTrue(replaced.first.contains("\"server\":\"203.0.113.10\""))
         assertTrue(MihomoConfigPatcher.validate(replaced.first).isEmpty())
     }
 
     @Test
     fun deleteProxyKeepsSharedCommentAndRemovesExclusiveComment() {
-        val doc = MihomoConfigPatcher.parse(sampleMihomoConfig)
-        // node-a shares `# 主分组` with node-b
-        val afterDeleteShared = MihomoConfigPatcher.deleteProxy(sampleMihomoConfig, doc.proxies[0])
-        assertFalse(afterDeleteShared.contains("name: node-a"))
+        val doc = MihomoConfigPatcher.parse(realMihomoSample)
+        // node-sg shares `# 主分组` with node-us
+        val afterDeleteShared = MihomoConfigPatcher.deleteProxy(realMihomoSample, doc.proxies[0])
+        assertFalse(afterDeleteShared.contains("name: node-sg"))
         assertTrue(afterDeleteShared.contains("# 主分组"))
 
-        // node-d has its own exclusive comment `# 示例节点A，每月100G`
-        val afterDeleteExclusive = MihomoConfigPatcher.deleteProxy(sampleMihomoConfig, doc.proxies[3])
-        assertFalse(afterDeleteExclusive.contains("name\":\"node-d"))
-        assertFalse(afterDeleteExclusive.contains("示例节点A"))
+        // node-hk-a has its own exclusive comment `# 香港节点示例`
+        val afterDeleteExclusive = MihomoConfigPatcher.deleteProxy(realMihomoSample, doc.proxies[3])
+        assertFalse(afterDeleteExclusive.contains("name\":\"node-hk-a"))
+        assertFalse(afterDeleteExclusive.contains("香港节点示例"))
     }
 
     @Test
@@ -232,7 +232,7 @@ class GistTest {
             files = listOf(
                 GistFile(
                     name = "mihomo.yaml",
-                    content = sampleMihomoConfig + "\n# remote v2",
+                    content = realMihomoSample + "\n# remote v2",
                     truncated = false,
                     rawUrl = "",
                     size = 500L,
@@ -249,7 +249,7 @@ class GistTest {
                 description = "mihomo",
                 files = listOf(
                     GistFile("huge.log", "partial", truncated = true, rawUrl = "", size = (GIST_MAX_FILE_BYTES + 10).toLong()),
-                    GistFile("mihomo.yaml", sampleMihomoConfig, truncated = false, rawUrl = "", size = 400L),
+                    GistFile("mihomo.yaml", realMihomoSample, truncated = false, rawUrl = "", size = 400L),
                 ),
                 version = "v1",
                 updatedAt = "2026-12-25T09:00:00Z",
@@ -286,7 +286,7 @@ class GistTest {
         // Switch to mihomo.yaml -> auto VISUAL mode
         store.selectFile("mihomo.yaml")
         assertEquals(GistEditorMode.VISUAL, store.state.value.mode)
-        store.updateDraft(sampleMihomoConfig + "\n# local edit")
+        store.updateDraft(realMihomoSample + "\n# local edit")
         assertTrue(store.state.value.isDirty)
 
         // Conflict triggers conflictDoc

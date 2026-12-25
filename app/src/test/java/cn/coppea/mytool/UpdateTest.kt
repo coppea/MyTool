@@ -7,6 +7,7 @@ import cn.coppea.mytool.feature.update.ApkDownloader
 import cn.coppea.mytool.feature.update.AutoDownloadAction
 import cn.coppea.mytool.feature.update.ReleaseInfo
 import cn.coppea.mytool.feature.update.UPDATE_ALLOWED_ASSET_PREFIX
+import cn.coppea.mytool.feature.update.UPDATE_ALLOWED_DOWNLOAD_PREFIX
 import cn.coppea.mytool.feature.update.UpdateApi
 import cn.coppea.mytool.feature.update.UpdateApiException
 import cn.coppea.mytool.feature.update.UpdateLocalPrefs
@@ -61,24 +62,30 @@ class UpdateTest {
         val badBody = """<!-- update-meta:{"v":1,"versionCode":99,"tag":"V1.32","size":1} -->"""
         assertNull(UpdateLogic.parseUpdateMeta(badBody))
 
-        // Valid release with metadata
+        // Valid release with metadata and browser_download_url preferred over API asset url
         val releaseJson = """
             {
               "tag_name": "V1.32",
               "published_at": "2026-12-25T12:00:00Z",
               "body": ${'"'}${validBody.replace("\"", "\\\"")}${'"'},
               "assets": [
-                {"name": "mytool-V1.32.apk", "url": "${UPDATE_ALLOWED_ASSET_PREFIX}releases/assets/42", "size": 999}
+                {
+                  "name": "mytool-V1.32.apk",
+                  "url": "${UPDATE_ALLOWED_ASSET_PREFIX}releases/assets/42",
+                  "browser_download_url": "${UPDATE_ALLOWED_DOWNLOAD_PREFIX}V1.32/mytool-V1.32.apk",
+                  "size": 999
+                }
               ]
             }
         """.trimIndent()
         val rel = UpdateLogic.parseRelease(releaseJson)
         assertEquals("V1.32", rel.tag)
         assertEquals(32, rel.versionCode)
+        assertEquals("${UPDATE_ALLOWED_DOWNLOAD_PREFIX}V1.32/mytool-V1.32.apk", rel.assetUrl)
         assertEquals(12345678L, rel.size)
         assertEquals("abcdef123456", rel.buildSha)
 
-        // Fallback when meta is missing
+        // Fallback when meta and browser_download_url are missing (uses API asset url)
         val fallbackJson = """
             {
               "tag_name": "V1.35",
@@ -90,6 +97,7 @@ class UpdateTest {
         """.trimIndent()
         val fallback = UpdateLogic.parseRelease(fallbackJson)
         assertEquals(35, fallback.versionCode)
+        assertEquals("${UPDATE_ALLOWED_ASSET_PREFIX}releases/assets/77", fallback.assetUrl)
         assertEquals(4567L, fallback.size)
         assertEquals("", fallback.sha256)
 
@@ -107,7 +115,7 @@ class UpdateTest {
         assertEquals(34, legacy.versionCode)
         assertEquals(3456L, legacy.size)
 
-        // Reject untrusted asset host
+        // Reject untrusted asset host for both browser_download_url and url
         val evilJson = """
             {
               "tag_name": "V1.32",
@@ -116,12 +124,29 @@ class UpdateTest {
               ]
             }
         """.trimIndent()
-        val evilFailed = runCatching { UpdateLogic.parseRelease(evilJson) }.isFailure
-        assertTrue(evilFailed)
+        assertTrue(runCatching { UpdateLogic.parseRelease(evilJson) }.isFailure)
+
+        val evilBrowserUrlJson = """
+            {
+              "tag_name": "V1.32",
+              "assets": [
+                {
+                  "name": "mytool-V1.32.apk",
+                  "url": "${UPDATE_ALLOWED_ASSET_PREFIX}releases/assets/42",
+                  "browser_download_url": "https://evil.example.com/mytool-V1.32.apk",
+                  "size": 1
+                }
+              ]
+            }
+        """.trimIndent()
+        assertTrue(runCatching { UpdateLogic.parseRelease(evilBrowserUrlJson) }.isFailure)
 
         assertEquals("mytool-V1.32.apk", UpdateLogic.safeApkFileName("V1.32"))
         assertEquals("mytool-V1.32.apk", UpdateLogic.safeApkFileName("../V1.32/"))
+        assertTrue(UpdateLogic.isValidDownloadUrl("${UPDATE_ALLOWED_DOWNLOAD_PREFIX}V1.32/mytool-V1.32.apk"))
+        assertTrue(UpdateLogic.isValidDownloadUrl("${UPDATE_ALLOWED_ASSET_PREFIX}releases/assets/42"))
         assertFalse(UpdateLogic.isValidDownloadUrl("https://api.github.com/repos/other/repo/assets/1"))
+        assertFalse(UpdateLogic.isValidDownloadUrl("https://github.com/other/repo/releases/download/V1.32/app.apk"))
     }
 
     @Test
@@ -132,20 +157,24 @@ class UpdateTest {
         var remoteRelease = ReleaseInfo(
             tag = "V1.32",
             versionCode = 32,
-            assetUrl = "${UPDATE_ALLOWED_ASSET_PREFIX}releases/assets/101",
+            assetUrl = "${UPDATE_ALLOWED_DOWNLOAD_PREFIX}V1.32/mytool-V1.32.apk",
             size = 10_000_000L,
         )
+        var lastToken = "unset"
         val fakeApi = object : UpdateApi {
             override suspend fun fetchLatestRelease(token: String): ReleaseInfo {
+                lastToken = token
                 nextError?.let { throw it }
                 return remoteRelease
             }
         }
         var lastReplaceId: Long? = null
         var enqueueCount = 0L
+        var lastDownloadToken = "unset"
         val fakeDownloader = object : ApkDownloader {
             override fun enqueue(url: String, token: String, fileName: String, replaceId: Long?): Result<Long> {
                 lastReplaceId = replaceId
+                lastDownloadToken = token
                 enqueueCount += 1L
                 return Result.success(100L + enqueueCount)
             }
@@ -157,24 +186,30 @@ class UpdateTest {
         val store = UpdateStore(secrets, fakeApi, fakeDownloader, prefs, localTag = "V1.31", localVersionCode = 31)
         assertFalse(store.state.value.hasToken)
 
-        // Save token and check -> AVAILABLE
-        assertTrue(store.saveToken("test-token").isSuccess)
-        val outcome = store.checkForUpdates(silent = false).getOrThrow()
-        assertEquals(UpdateVerdict.AVAILABLE, outcome.verdict)
+        // Startup silent check & download work anonymously without a token
+        val startupOutcome = store.checkOnStartupIfEnabled()
+        assertNotNull(startupOutcome)
+        assertEquals("", lastToken)
+        assertEquals("", lastDownloadToken)
+        assertEquals(UpdateVerdict.AVAILABLE, startupOutcome?.verdict)
+        assertEquals(AutoDownloadAction.STARTED, startupOutcome?.downloadAction)
         assertTrue(store.state.value.hasAvailableUpdate)
+        assertEquals(101L, store.state.value.download.downloadId)
 
-        // First download has replaceId == null; second download passes first id for dedup
-        val id1 = store.startDownload().getOrThrow()
-        assertNull(lastReplaceId)
-        assertEquals(101L, id1)
+        // Second download passes first id for dedup
         val id2 = store.startDownload().getOrThrow()
         assertEquals(101L, lastReplaceId)
         assertEquals(102L, id2)
         assertTrue(store.state.value.download.isActive)
 
+        // Optional token is passed when configured
+        assertTrue(store.saveToken("test-token").isSuccess)
+        assertTrue(store.state.value.hasToken)
+
         // Latest check
         remoteRelease = remoteRelease.copy(tag = "V1.31", versionCode = 31)
         val latestOutcome = store.checkForUpdates(silent = false).getOrThrow()
+        assertEquals("test-token", lastToken)
         assertEquals(UpdateVerdict.LATEST, latestOutcome.verdict)
         assertFalse(store.state.value.hasAvailableUpdate)
 
@@ -183,10 +218,11 @@ class UpdateTest {
         assertTrue(store.checkForUpdates(silent = false).isFailure)
         assertTrue(store.state.value.authError)
 
-        // Clear token resets state
+        // Clear token resets token/auth state while keeping public release info intact
         assertTrue(store.clearToken().isSuccess)
         assertFalse(store.state.value.hasToken)
-        assertNull(store.state.value.release)
+        assertFalse(store.state.value.authError)
+        assertNotNull(store.state.value.release)
     }
 
     @Test
@@ -224,8 +260,7 @@ class UpdateTest {
         assertFalse(store.state.value.isCurrentReleaseDownloaded)
         assertEquals(ApkDownloadPhase.IDLE, store.state.value.download.phase)
 
-        // When remote is LATEST, checkAndAutoDownload must NOT enqueue
-        store.saveToken("tok")
+        // When remote is LATEST, checkAndAutoDownload must NOT enqueue (works without token)
         val latestRes = store.checkAndAutoDownload(silent = false).getOrThrow()
         assertEquals(UpdateVerdict.LATEST, latestRes.verdict)
         assertEquals(AutoDownloadAction.NONE, latestRes.downloadAction)

@@ -57,8 +57,8 @@ fun UpdateSheet(
     val ui by store.state.collectAsState()
     val scope = rememberCoroutineScope()
     var tokenInput by remember(state.isVisible) { mutableStateOf("") }
-    var editingToken by remember(state.isVisible, ui.hasToken, ui.authError) {
-        mutableStateOf(!ui.hasToken || ui.authError)
+    var editingToken by remember(state.isVisible, ui.authError) {
+        mutableStateOf(ui.authError)
     }
     var localError by remember(state.isVisible) { mutableStateOf<String?>(null) }
 
@@ -150,7 +150,7 @@ fun UpdateSheet(
                         else -> {
                             MochiListRow(
                                 title = "最新版本",
-                                value = if (ui.hasToken) "未检查" else "需配置 Token",
+                                value = "未检查",
                             )
                         }
                     }
@@ -208,90 +208,103 @@ fun UpdateSheet(
                 }
 
                 // 3. Cardless action buttons (natural width)
-                if (ui.hasToken) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        when {
-                            dl.isActive -> {
-                                MochiButton(
-                                    onClick = {
-                                        if (!store.openSystemDownloads()) {
-                                            toast.show("无法打开系统下载目录")
-                                        }
-                                    },
-                                    style = MochiButtonStyle.Tonal,
-                                ) {
-                                    Text("打开下载目录")
-                                }
-                            }
-                            ui.isCurrentReleaseDownloaded -> {
-                                MochiButton(
-                                    onClick = {
-                                        if (!store.openSystemDownloads()) {
-                                            toast.show("无法打开系统下载目录")
-                                        }
-                                    },
-                                    style = MochiButtonStyle.Filled,
-                                ) {
-                                    Text("打开下载目录")
-                                }
-                                MochiButton(
-                                    onClick = {
-                                        store.startDownload()
-                                            .onSuccess { toast.show("已重新开始下载") }
-                                            .onFailure { err -> toast.show("下载失败", subtitle = err.message) }
-                                    },
-                                    style = MochiButtonStyle.Tonal,
-                                ) {
-                                    Text("重新下载")
-                                }
-                            }
-                            ui.release != null && (ui.verdict == UpdateVerdict.AVAILABLE || ui.verdict == UpdateVerdict.DEV) -> {
-                                MochiButton(
-                                    onClick = {
-                                        store.startDownload()
-                                            .onSuccess { toast.show("已交由系统下载", subtitle = "完成后点通知安装") }
-                                            .onFailure { err -> toast.show("下载失败", subtitle = err.message) }
-                                    },
-                                    style = MochiButtonStyle.Filled,
-                                ) {
-                                    Text("下载 ${ui.release!!.tag}")
-                                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    when {
+                        dl.isActive -> {
+                            MochiButton(
+                                onClick = {
+                                    if (!store.openSystemDownloads()) {
+                                        toast.show("无法打开系统下载目录")
+                                    }
+                                },
+                                style = MochiButtonStyle.Tonal,
+                            ) {
+                                Text("打开下载目录")
                             }
                         }
+                        ui.isCurrentReleaseDownloaded -> {
+                            MochiButton(
+                                onClick = {
+                                    if (!store.openSystemDownloads()) {
+                                        toast.show("无法打开系统下载目录")
+                                    }
+                                },
+                                style = MochiButtonStyle.Filled,
+                            ) {
+                                Text("打开下载目录")
+                            }
+                            MochiButton(
+                                onClick = {
+                                    store.startDownload()
+                                        .onSuccess { toast.show("已重新开始下载") }
+                                        .onFailure { err -> toast.show("下载失败", subtitle = err.message) }
+                                },
+                                style = MochiButtonStyle.Tonal,
+                            ) {
+                                Text("重新下载")
+                            }
+                        }
+                        ui.release != null && (ui.verdict == UpdateVerdict.AVAILABLE || ui.verdict == UpdateVerdict.DEV) -> {
+                            MochiButton(
+                                onClick = {
+                                    store.startDownload()
+                                        .onSuccess { toast.show("已交由系统下载", subtitle = "完成后点通知安装") }
+                                        .onFailure { err -> toast.show("下载失败", subtitle = err.message) }
+                                },
+                                style = MochiButtonStyle.Filled,
+                            ) {
+                                Text("下载 ${ui.release!!.tag}")
+                            }
+                        }
+                    }
 
-                        MochiButton(
-                            onClick = {
-                                scope.launch {
-                                    store.checkForUpdates(silent = false)
-                                        .onSuccess { outcome ->
-                                            if (outcome.verdict == UpdateVerdict.LATEST) {
-                                                toast.show("已是最新版 ${ui.localTag}")
-                                            }
+                    MochiButton(
+                        onClick = {
+                            scope.launch {
+                                store.checkForUpdates(silent = false)
+                                    .onSuccess { outcome ->
+                                        if (outcome.verdict == UpdateVerdict.LATEST) {
+                                            toast.show("已是最新版 ${ui.localTag}")
                                         }
-                                        .onFailure { err ->
-                                            toast.show("检查更新失败", subtitle = err.message)
-                                        }
-                                }
+                                    }
+                                    .onFailure { err ->
+                                        toast.show("检查更新失败", subtitle = err.message)
+                                    }
+                            }
+                        },
+                        enabled = !ui.checking,
+                        style = MochiButtonStyle.Tonal,
+                    ) {
+                        Text(
+                            when {
+                                ui.checking -> "检查中…"
+                                ui.checkedOnce -> "重新检查"
+                                else -> "检查更新"
                             },
-                            enabled = !ui.checking,
-                            style = MochiButtonStyle.Tonal,
-                        ) {
-                            Text(if (ui.checking) "检查中…" else "重新检查")
-                        }
+                        )
                     }
                 }
 
                 // 4. Token & preferences
                 MochiListSection(
                     header = "访问与偏好",
-                    footer = "仅需 coppea/MyTool 的 Contents 只读权限。下载交给系统 DownloadManager，不申请安装未知应用权限。",
+                    footer = "公开仓库免 Token 即可检查与下载；如遇 GitHub 匿名限流，可选填只读 Token 提升额度。下载交给系统 DownloadManager，不申请安装未知应用权限。",
                     colors = sheetListColors,
                 ) {
-                    if (!ui.hasToken || editingToken) {
+                    MochiListRow(
+                        title = "启动时自动检查并下载",
+                        trailing = {
+                            MochiSwitch(
+                                checked = ui.autoCheck,
+                                onCheckedChange = { store.setAutoCheck(it) },
+                            )
+                        },
+                    )
+                    if (editingToken) {
                         MochiListTextFieldRow(
                             label = "Token",
                             value = tokenInput,
@@ -299,7 +312,7 @@ fun UpdateSheet(
                                 tokenInput = it
                                 localError = null
                             },
-                            placeholder = "GitHub 只读 Token",
+                            placeholder = "可选，仅用于提升 API 限流额度",
                             secure = true,
                         )
                         MochiListButton(
@@ -338,40 +351,42 @@ fun UpdateSheet(
                                     }
                             },
                         )
+                        MochiListButton(
+                            text = "取消",
+                            centered = true,
+                            onClick = {
+                                tokenInput = ""
+                                localError = null
+                                editingToken = false
+                            },
+                        )
                     } else {
                         MochiListRow(
-                            title = "GitHub Token",
-                            value = "已配置",
+                            title = "GitHub Token（可选）",
+                            value = if (ui.hasToken) "已配置" else "未配置（匿名）",
                             onClick = {
                                 tokenInput = ""
                                 localError = null
                                 editingToken = true
                             },
                         )
-                        MochiListRow(
-                            title = "启动时自动检查并下载",
-                            trailing = {
-                                MochiSwitch(
-                                    checked = ui.autoCheck,
-                                    onCheckedChange = { store.setAutoCheck(it) },
-                                )
-                            },
-                        )
-                        MochiListButton(
-                            text = "清除 Token",
-                            destructive = true,
-                            centered = true,
-                            onClick = {
-                                store.clearToken()
-                                    .onSuccess {
-                                        editingToken = true
-                                        toast.show("已清除更新 Token")
-                                    }
-                                    .onFailure { err ->
-                                        localError = err.message ?: "清除失败"
-                                    }
-                            },
-                        )
+                        if (ui.hasToken) {
+                            MochiListButton(
+                                text = "清除 Token",
+                                destructive = true,
+                                centered = true,
+                                onClick = {
+                                    store.clearToken()
+                                        .onSuccess {
+                                            editingToken = false
+                                            toast.show("已清除更新 Token")
+                                        }
+                                        .onFailure { err ->
+                                            localError = err.message ?: "清除失败"
+                                        }
+                                },
+                            )
+                        }
                     }
                 }
 
