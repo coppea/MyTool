@@ -16,4 +16,8 @@ sealed interface AppRoute {
     @Serializable
     @SerialName("feature_settings")
     data class FeatureSettings(val featureKey: String) : AppRoute
+
+    @Serializable
+    @SerialName("subs_editor")
+    data class SubsEditor(val itemId: String? = null) : AppRoute
 }

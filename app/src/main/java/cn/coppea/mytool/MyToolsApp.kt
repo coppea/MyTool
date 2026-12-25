@@ -13,6 +13,9 @@ import cn.coppea.mytool.feature.home.HomeScreen
 import cn.coppea.mytool.feature.placeholder.PlaceholderFeatureScreen
 import cn.coppea.mytool.feature.placeholder.PlaceholderSettingsScreen
 import cn.coppea.mytool.feature.subconv.SubConvScreen
+import cn.coppea.mytool.feature.subs.SubsEditorScreen
+import cn.coppea.mytool.feature.subs.SubsScreen
+import cn.coppea.mytool.feature.subs.SubsSettingsScreen
 import cn.coppea.mytool.feature.surl.SurlScreen
 import cn.coppea.mytool.feature.surl.SurlSettingsScreen
 import ui.feice.mochi.basic.MochiToastHost
@@ -42,6 +45,7 @@ fun MyToolsApp(container: AppContainer) {
                     val title = FeatureRegistry.byKey(decoded.featureKey)?.title ?: "工具"
                     "${title}设置"
                 }
+                is AppRoute.SubsEditor -> if (decoded.itemId == null) "新建订阅" else "编辑订阅"
                 else -> "返回"
             }
         }
@@ -73,6 +77,16 @@ fun MyToolsApp(container: AppContainer) {
                     val descriptor = FeatureRegistry.byKey(route.featureKey)
                     when (descriptor?.id) {
                         null -> UnavailableRouteScreen(backTitle = backTitle)
+                        FeatureId.SUBS -> SubsScreen(
+                            store = container.subsStore,
+                            toast = toast,
+                            backTitle = backTitle,
+                            onAdd = { nav.push(AppRoute.SubsEditor(itemId = null)) },
+                            onEdit = { item -> nav.push(AppRoute.SubsEditor(itemId = item.id)) },
+                            onOpenSettings = {
+                                nav.push(AppRoute.FeatureSettings(FeatureId.SUBS.key))
+                            },
+                        )
                         FeatureId.SURL -> SurlScreen(
                             store = container.surlStore,
                             clipboardHelper = container.clipboardHelper,
@@ -101,6 +115,12 @@ fun MyToolsApp(container: AppContainer) {
                     val descriptor = FeatureRegistry.byKey(route.featureKey)
                     when (descriptor?.id) {
                         null -> UnavailableRouteScreen(backTitle = backTitle)
+                        FeatureId.SUBS -> SubsSettingsScreen(
+                            store = container.subsStore,
+                            toast = toast,
+                            backTitle = backTitle,
+                            onSaved = { nav.pop() },
+                        )
                         FeatureId.SURL -> SurlSettingsScreen(
                             store = container.surlStore,
                             toast = toast,
@@ -112,6 +132,16 @@ fun MyToolsApp(container: AppContainer) {
                             backTitle = backTitle,
                         )
                     }
+                }
+
+                entry<AppRoute.SubsEditor> { route ->
+                    SubsEditorScreen(
+                        store = container.subsStore,
+                        itemId = route.itemId,
+                        toast = toast,
+                        backTitle = backTitle,
+                        onDone = { nav.pop() },
+                    )
                 }
             }
 

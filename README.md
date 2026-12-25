@@ -29,6 +29,6 @@
 
 - [x] **阶段 0**：Gradle 9 / AGP 9 / Kotlin 2.3 + Mochi Compose `0.7.0` 底座、新液态玻璃桌面图标、可排序/调宽首页 Bento 宫格、纯 iOS 外观（`MochiIosTheme`）+ 液态玻璃、Keystore 加密存储、JVM 单测与签名 CI
 - [x] **阶段 1**：短链（`EO-ShortURL` API、左滑删除、搜索、粘贴即生成、Keystore 配置隔离）+ 订阅转换（纯离线 `vless` / `ss` → mihomo 单行 JSON YAML、`MochiLogView` 输出与参数漂移诊断）
-- [ ] **阶段 2**：订阅管理（滚轮日期、配色、底部面板、日历写入）
+- [x] **阶段 2**：订阅管理（`EO-Subscriptions` schema 6、`rev` 乐观锁、深色净额概览卡、分类筛选、`MochiDateField` 日历选择、`MochiColorWell` 配色、`MochiStepper` 周期步进、只读详情 `MochiSheet`、系统日历写入）
 - [ ] **阶段 3**：图传（PhotoPicker、WebP 压缩、灯箱）+ 邮件追踪
 - [ ] **阶段 4**：B 站总结（`ACTION_SEND` + SSE + Markdown）+ Gist（Sora Editor）+ 应用内更新（`DownloadManager`）
