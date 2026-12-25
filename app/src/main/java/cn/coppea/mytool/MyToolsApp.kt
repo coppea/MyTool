@@ -21,8 +21,6 @@ import cn.coppea.mytool.feature.gist.GistSettingsScreen
 import cn.coppea.mytool.feature.home.HomeScreen
 import cn.coppea.mytool.feature.mail.MailScreen
 import cn.coppea.mytool.feature.mail.MailSettingsScreen
-import cn.coppea.mytool.feature.placeholder.PlaceholderFeatureScreen
-import cn.coppea.mytool.feature.placeholder.PlaceholderSettingsScreen
 import cn.coppea.mytool.feature.subconv.SubConvScreen
 import cn.coppea.mytool.feature.subs.SubsEditorScreen
 import cn.coppea.mytool.feature.subs.SubsScreen
@@ -179,13 +177,6 @@ fun MyToolsApp(container: AppContainer) {
                             toast = toast,
                             backTitle = backTitle,
                         )
-                        else -> PlaceholderFeatureScreen(
-                            feature = descriptor,
-                            backTitle = backTitle,
-                            onOpenSettings = {
-                                nav.push(AppRoute.FeatureSettings(descriptor.id.key))
-                            },
-                        )
                     }
                 }
 
@@ -229,10 +220,7 @@ fun MyToolsApp(container: AppContainer) {
                             backTitle = backTitle,
                             onSaved = { nav.pop() },
                         )
-                        else -> PlaceholderSettingsScreen(
-                            feature = descriptor,
-                            backTitle = backTitle,
-                        )
+                        FeatureId.SUBCONV -> UnavailableRouteScreen(backTitle = backTitle)
                     }
                 }
 

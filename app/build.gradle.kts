@@ -11,9 +11,9 @@ val versionCodeEnv = providers.environmentVariable("MYTOOL_VERSION_CODE").orNull
 val versionNameEnv = providers.environmentVariable("MYTOOL_VERSION_NAME").orNull?.takeIf { it.isNotBlank() } ?: "1.00"
 val versionTagEnv = providers.environmentVariable("MYTOOL_VERSION_TAG").orNull?.takeIf { it.isNotBlank() } ?: "V1.00"
 
-// Keep R8 disabled by default during Phase 1–4 development for fast CI builds.
-// Pass -PreleaseMinify=true (or toggle the workflow_dispatch input) for full shrinking.
-val enableReleaseMinify = providers.gradleProperty("releaseMinify").orElse("false").get().toBoolean()
+// R8 minification and resource shrinking are enabled by default for slim Release APKs.
+// Pass -PreleaseMinify=false (or toggle workflow_dispatch minify=false) for unshrunk builds.
+val enableReleaseMinify = providers.gradleProperty("releaseMinify").orElse("true").get().toBoolean()
 
 val keystorePasswordEnv = providers.environmentVariable("KEYSTORE_PASSWORD").orNull
 val keyAliasEnv = providers.environmentVariable("KEY_ALIAS").orNull

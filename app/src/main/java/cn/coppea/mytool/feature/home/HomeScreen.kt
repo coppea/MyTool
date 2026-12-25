@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import cn.coppea.mytool.BuildConfig
 import cn.coppea.mytool.core.registry.FeatureDescriptor
 import cn.coppea.mytool.core.ui.MochiIconTileShape
+import cn.coppea.mytool.core.ui.MochiPalette
 import cn.coppea.mytool.feature.update.UpdateApiException
 import cn.coppea.mytool.feature.update.UpdateSheet
 import cn.coppea.mytool.feature.update.UpdateStore
@@ -73,15 +74,22 @@ fun HomeScreen(
         updateStore.checkOnStartupIfEnabled()
     }
 
+    val cs = MochiTheme.colorScheme
+    val dl = updateState.download
     val footerText = when {
+        dl.isActive -> {
+            val pct = dl.progress?.let { " ${(it * 100).toInt()}%" }.orEmpty()
+            "正在下载 ${dl.tag}$pct"
+        }
+        updateState.isCurrentReleaseDownloaded -> "${dl.tag} 已就绪"
         updateState.checking -> "检查中…"
         updateState.hasAvailableUpdate -> "${BuildConfig.VERSION_TAG} · 有新版本 ${updateState.release?.tag.orEmpty()}"
         else -> BuildConfig.VERSION_TAG
     }
-    val footerColor = if (updateState.hasAvailableUpdate) {
-        MochiTheme.colorScheme.primary
-    } else {
-        MochiTheme.colorScheme.onSurfaceVariant
+    val footerColor = when {
+        updateState.isCurrentReleaseDownloaded -> MochiPalette.Green.resolve(cs.isDark)
+        dl.isActive || updateState.hasAvailableUpdate -> cs.primary
+        else -> cs.onSurfaceVariant
     }
 
     Box(

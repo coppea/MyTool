@@ -4,15 +4,14 @@
 
 ## 架构原则
 
-- **首页零网络请求**：首页仅渲染本地注册表 `FeatureRegistry` 中的工具卡片（支持 `MochiEditableGrid` 长按拖拽排序），底部展示同源构建版本号。
-- **按功能纵向切片**：每个工具独立位于 `feature/<name>/` 包，自报功能页、独立设置页与「使用边界」说明。
+- **首页极简零打扰**：首页仅渲染本地注册表 `FeatureRegistry` 中的工具卡片（支持 `MochiEditableGrid` 长按拖拽排序与调宽），底部展示同源构建版本号；仅在用户配置更新只读 Token 且开启「启动时静默检查」时于冷启动做一次静默版本检测。
+- **按功能纵向切片**：每个工具独立位于 `feature/<name>/` 包，自报功能页与独立设置页；顶栏并排多操作统一采用 Mochi 0.7.0 融合玻璃 `MochiBarGroup`。
 - **凭据强隔离、绝不降级明文**：基于原生 Android Keystore (`AES/GCM/NoPadding`) 按 `featureId` 隔离命名空间；Keystore 不可用时抛 `SecureStorageUnavailable`，密文损坏抛 `StoreCorrupt`，多字段写入走 `writeAtomic` 回滚。
 - **仓库零硬编码密钥/域名**：`LeakGuardTest` 在每次 CI 单测中扫描 `src/main`，禁止内置私有域名或 Token 前缀。
-- **禁用系统备份**：`allowBackup="false"` 与空备份提取规则，防止密文随云备份/迁移外泄。
+- **禁用系统备份 & 零安装权限**：`allowBackup="false"` 与空备份提取规则；应用内更新仅委托系统 `DownloadManager` 下载至公共 `DIRECTORY_DOWNLOADS`，不申请 `REQUEST_INSTALL_PACKAGES` / `WRITE_EXTERNAL_STORAGE` / `FileProvider`。
+- **默认开启 R8 混淆与资源压缩**：Release 构建默认 `-PreleaseMinify=true`（瘦身包），需要调试未混淆包时可在 Actions 手动触发并关闭 `minify`。
 
 ## 签名 Secrets 配置（生成 Release APK 前必需）
-
-仓库 CI 采用「先验单测与 Debug 编译，再校验签名 Secrets 出 Release 包」策略。
 
 请在 GitHub 仓库 `Settings → Secrets and variables → Actions` 配置以下 4 个 Secrets：
 
@@ -23,12 +22,13 @@
 | `KEY_ALIAS` | Key 别名 |
 | `KEY_PASSWORD` | Key 密码 |
 
-配置完成后重新运行 `Build Android APK` workflow（或推送新 commit），即可自动签发签名 Release APK、生成 `update.json` 并发布到 Releases。
+推送至 `main` 后会自动运行 `testDebugUnitTest`、R8 混淆与签名 Release 打包，生成 `update.json` 并发布到 Releases（自动保留最近 10 个版本）。
 
 ## 迁移路线图
 
-- [x] **阶段 0**：Gradle 9 / AGP 9 / Kotlin 2.3 + Mochi Compose `0.7.0` 底座、新液态玻璃桌面图标、可排序/调宽首页 Bento 宫格、纯 iOS 外观（`MochiIosTheme`）+ 液态玻璃、Keystore 加密存储、JVM 单测与签名 CI
+- [x] **阶段 0**：Gradle 9 / AGP 9 / Kotlin 2.3 + Mochi Compose `0.7.0` 底座、液态玻璃桌面图标、可排序/调宽首页 Bento 宫格、纯 iOS 外观（`MochiIosTheme`）+ 液态玻璃、Keystore 加密存储、JVM 单测与签名 CI
 - [x] **阶段 1**：短链（`EO-ShortURL` API、左滑删除、搜索、粘贴即生成、Keystore 配置隔离）+ 订阅转换（纯离线 `vless` / `ss` → mihomo 单行 JSON YAML、`MochiLogView` 输出与参数漂移诊断）
-- [x] **阶段 2**：订阅管理（`EO-Subscriptions` schema 6、`rev` 乐观锁、深色净额概览卡、分类筛选、`MochiDateField` 日历选择、`MochiColorWell` 配色、`MochiStepper` 周期步进、只读详情 `MochiSheet`、系统日历写入）
-- [ ] **阶段 3**：图传（PhotoPicker、WebP 压缩、灯箱）+ 邮件追踪
-- [ ] **阶段 4**：B 站总结（`ACTION_SEND` + SSE + Markdown）+ Gist（Sora Editor）+ 应用内更新（`DownloadManager`）
+- [x] **阶段 2**：订阅管理（`EO-Subscriptions` schema 6、`rev` 乐观锁、净额概览卡、分类筛选、`MochiDateField` 日历选择、`MochiColorWell` 配色、`MochiStepper` 周期步进、只读详情 `MochiSheet`、系统日历写入）
+- [x] **阶段 3**：图传（PhotoPicker、原尺寸 WebP 压缩、仓库同步、`MochiLightbox` 灯箱）+ 邮件追踪（`EO-MailTracker` V2、追踪看板、详情抽屉与像素代码生成）
+- [x] **阶段 4**：B 站总结（`ACTION_SEND` 分享直达 + SSE 流式阶段 + 原生 Markdown 阅读器）+ Gist（`api.github.com` 直连 + Mihomo 行级无损可视化/Sora Editor `0.24.6` 双模编辑）+ 应用内更新（点击版本号直查 + `DownloadManager` 零权限下载）
+- [x] **收尾**：全量 Mochi 0.7.0 `MochiBarGroup` 顶栏统一、编译警告清零、移除占位死代码、默认开启 R8 混淆与资源压缩

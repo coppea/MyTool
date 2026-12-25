@@ -40,6 +40,8 @@ import coil.compose.AsyncImage
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
+import ui.feice.mochi.basic.MochiBarGroup
+import ui.feice.mochi.basic.MochiBarGroupItem
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiDialog
@@ -158,22 +160,33 @@ fun GhpicScreen(
                 navigationIcon = { MochiBackButton(history = backTitle) },
                 actions = {
                     if (state.config.isReady) {
-                        MochiBarIconButton(
-                            onClick = { scope.launch { performSync() } },
-                            modifier = Modifier.semantics { contentDescription = "从仓库同步" },
-                            navId = "ghpic.sync",
-                            contentKey = "refresh-cw",
-                        ) {
-                            MochiLucideIcon("refresh-cw")
+                        MochiBarGroup(navId = "ghpic.actions") {
+                            MochiBarGroupItem(
+                                onClick = { scope.launch { performSync() } },
+                                navId = "ghpic.sync",
+                                contentKey = "refresh-cw",
+                                modifier = Modifier.semantics { contentDescription = "从仓库同步" },
+                            ) {
+                                MochiLucideIcon("refresh-cw", size = 20.dp)
+                            }
+                            MochiBarGroupItem(
+                                onClick = onOpenSettings,
+                                navId = "feature.settings",
+                                contentKey = "settings",
+                                modifier = Modifier.semantics { contentDescription = "设置" },
+                            ) {
+                                MochiLucideIcon("settings", size = 20.dp)
+                            }
                         }
-                    }
-                    MochiBarIconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.semantics { contentDescription = "设置" },
-                        navId = "feature.settings",
-                        contentKey = "settings",
-                    ) {
-                        MochiLucideIcon("settings")
+                    } else {
+                        MochiBarIconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.semantics { contentDescription = "设置" },
+                            navId = "feature.settings",
+                            contentKey = "settings",
+                        ) {
+                            MochiLucideIcon("settings")
+                        }
                     }
                 },
                 onRefresh = if (state.config.isReady) {
@@ -400,10 +413,10 @@ fun GhpicScreen(
         visible = target != null,
         onDismissRequest = { pendingDelete = null },
         title = "删除这张图片？",
-        message = if (target?.sha.isNullOrBlank()) {
-            "该记录缺少文件 SHA，仅会从本机历史中移除，不会删除仓库文件。"
-        } else {
-            "将从仓库删除 ${target?.path.orEmpty()}，已分享的链接将失效。"
+        message = when {
+            target == null -> ""
+            target.sha.isBlank() -> "该记录缺少文件 SHA，仅会从本机历史中移除，不会删除仓库文件。"
+            else -> "将从仓库删除 ${target.path}，已分享的链接将失效。"
         },
         actions = persistentListOf(
             MochiDialogAction("取消", MochiDialogActionRole.Cancel) {

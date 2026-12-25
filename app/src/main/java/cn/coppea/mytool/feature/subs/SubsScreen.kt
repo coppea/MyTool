@@ -33,6 +33,8 @@ import cn.coppea.mytool.core.ui.MochiPalette
 import cn.coppea.mytool.core.ui.MochiPill
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
+import ui.feice.mochi.basic.MochiBarGroup
+import ui.feice.mochi.basic.MochiBarGroupItem
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
@@ -110,22 +112,33 @@ fun SubsScreen(
             navigationIcon = { MochiBackButton(history = backTitle) },
             actions = {
                 if (state.config.isReady) {
-                    MochiBarIconButton(
-                        onClick = onAdd,
-                        modifier = Modifier.semantics { contentDescription = "新建订阅" },
-                        navId = "subs.add",
-                        contentKey = "plus",
-                    ) {
-                        MochiLucideIcon("plus")
+                    MochiBarGroup(navId = "subs.actions") {
+                        MochiBarGroupItem(
+                            onClick = onAdd,
+                            navId = "subs.add",
+                            contentKey = "plus",
+                            modifier = Modifier.semantics { contentDescription = "新建订阅" },
+                        ) {
+                            MochiLucideIcon("plus", size = 20.dp)
+                        }
+                        MochiBarGroupItem(
+                            onClick = onOpenSettings,
+                            navId = "feature.settings",
+                            contentKey = "settings",
+                            modifier = Modifier.semantics { contentDescription = "设置" },
+                        ) {
+                            MochiLucideIcon("settings", size = 20.dp)
+                        }
                     }
-                }
-                MochiBarIconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.semantics { contentDescription = "设置" },
-                    navId = "feature.settings",
-                    contentKey = "settings",
-                ) {
-                    MochiLucideIcon("settings")
+                } else {
+                    MochiBarIconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.semantics { contentDescription = "设置" },
+                        navId = "feature.settings",
+                        contentKey = "settings",
+                    ) {
+                        MochiLucideIcon("settings")
+                    }
                 }
             },
             onRefresh = if (state.config.isReady) {
@@ -436,7 +449,8 @@ private fun SubsDetailBody(
     val status = SubsCalculator.statusOf(item)
     val hint = SubsCalculator.dateHint(item.nextAt)
     val amort = SubsCalculator.amortDays(item)
-    val hasNextPrice = !item.once && item.rateUntil.isNotBlank() && item.nextPrice != null
+    val nextPriceVal = item.nextPrice
+    val hasNextPrice = !item.once && item.rateUntil.isNotBlank() && nextPriceVal != null
 
     val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
     val detailListColors = MochiListDefaults.colors(
@@ -593,12 +607,12 @@ private fun SubsDetailBody(
                     },
                 )
             }
-            if (hasNextPrice) {
+            if (hasNextPrice && nextPriceVal != null) {
                 MochiListRow(
                     title = "调价预告",
                     subtitle = "${item.rateUntil} 起调整",
                     leading = { MochiLucideIcon("trending-up", size = 18.dp, tint = amber) },
-                    trailing = { DetailValueText(SubsCalculator.fmtMoney(item.nextPrice!!), color = amber) },
+                    trailing = { DetailValueText(SubsCalculator.fmtMoney(nextPriceVal), color = amber) },
                 )
             }
         }

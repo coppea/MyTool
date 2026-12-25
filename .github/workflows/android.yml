@@ -17,7 +17,7 @@ on:
         description: '启用 R8 混淆与资源压缩（瘦身包，构建较慢）'
         type: boolean
         required: false
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -91,8 +91,15 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          MINIFY_FLAG: ${{ inputs.minify || false }}
-        run: gradle --no-daemon testDebugUnitTest assembleRelease -PreleaseMinify="$MINIFY_FLAG"
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MINIFY: ${{ inputs.minify }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_MINIFY" = "false" ]; then
+            MINIFY_FLAG="false"
+          else
+            MINIFY_FLAG="true"
+          fi
+          gradle --no-daemon testDebugUnitTest assembleRelease -PreleaseMinify="$MINIFY_FLAG"
 
       - name: 清理临时 Keystore
         if: always() && github.event_name != 'pull_request'

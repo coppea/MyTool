@@ -36,6 +36,8 @@ import cn.coppea.mytool.core.ui.MochiPill
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
+import ui.feice.mochi.basic.MochiBarGroup
+import ui.feice.mochi.basic.MochiBarGroupItem
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
@@ -126,26 +128,37 @@ fun MailScreen(
                 navigationIcon = { MochiBackButton(history = backTitle) },
                 actions = {
                     if (state.config.isReady) {
-                        MochiBarIconButton(
-                            onClick = {
-                                formError = null
-                                createdResult = null
-                                createSheet.show()
-                            },
-                            modifier = Modifier.semantics { contentDescription = "新建追踪" },
-                            navId = "mail.add",
-                            contentKey = "plus",
-                        ) {
-                            MochiLucideIcon("plus")
+                        MochiBarGroup(navId = "mail.actions") {
+                            MochiBarGroupItem(
+                                onClick = {
+                                    formError = null
+                                    createdResult = null
+                                    createSheet.show()
+                                },
+                                navId = "mail.add",
+                                contentKey = "plus",
+                                modifier = Modifier.semantics { contentDescription = "新建追踪" },
+                            ) {
+                                MochiLucideIcon("plus", size = 20.dp)
+                            }
+                            MochiBarGroupItem(
+                                onClick = onOpenSettings,
+                                navId = "feature.settings",
+                                contentKey = "settings",
+                                modifier = Modifier.semantics { contentDescription = "设置" },
+                            ) {
+                                MochiLucideIcon("settings", size = 20.dp)
+                            }
                         }
-                    }
-                    MochiBarIconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.semantics { contentDescription = "设置" },
-                        navId = "feature.settings",
-                        contentKey = "settings",
-                    ) {
-                        MochiLucideIcon("settings")
+                    } else {
+                        MochiBarIconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.semantics { contentDescription = "设置" },
+                            navId = "feature.settings",
+                            contentKey = "settings",
+                        ) {
+                            MochiLucideIcon("settings")
+                        }
                     }
                 },
                 searchBar = if (state.config.isReady && state.items.isNotEmpty()) {
