@@ -107,6 +107,10 @@ fun BiliDetailScreen(
         if (summary.isEmpty()) emptyList() else BiliMarkdown.parse(summary, rawTitle)
     }
 
+    val cs = MochiTheme.colorScheme
+    val amber = MochiPalette.Amber.resolve(cs.isDark)
+    val red = MochiPalette.Red.resolve(cs.isDark)
+
     MochiLazyCompactTitleScaffold(
         title = "总结",
         navigationIcon = { MochiBackButton(history = backTitle) },
@@ -146,10 +150,6 @@ fun BiliDetailScreen(
             }
         },
     ) {
-        val cs = MochiTheme.colorScheme
-        val amber = MochiPalette.Amber.resolve(cs.isDark)
-        val red = MochiPalette.Red.resolve(cs.isDark)
-
         // Article header directly on page canvas (no card)
         item(key = "header") {
             Column(

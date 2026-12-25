@@ -107,6 +107,8 @@ fun BiliScreen(
             }
     }
 
+    val cs = MochiTheme.colorScheme
+
     MochiLazyCompactTitleScaffold(
         title = "B 站总结",
         navigationIcon = { MochiBackButton(history = backTitle) },
@@ -148,8 +150,6 @@ fun BiliScreen(
             null
         },
     ) {
-        val cs = MochiTheme.colorScheme
-
         if (!state.config.isReady) {
             item(key = "unconfigured") {
                 MochiEmptyState(
