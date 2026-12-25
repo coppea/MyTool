@@ -19,12 +19,6 @@ import cn.coppea.mytool.feature.bili.BiliSubmitOutcome
 import cn.coppea.mytool.feature.bili.BiliSummaryResult
 import cn.coppea.mytool.feature.bili.BiliTask
 import cn.coppea.mytool.feature.bili.BiliTaskState
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -179,7 +173,7 @@ class BiliTest {
     // ---------- BiliStore ----------
 
     @Test
-    fun storeValidatesConfigAndBatchLimitAndGracePeriod() = runTest {
+    fun storeValidatesConfigSingleSubmitSkipAiResetAndGracePeriod() = runTest {
         var clock = 1_000_000L
         val secretStore = EncryptingSecretStore(FakeCrypto(), FakeBackend())
         val storage = FakeLocalStorage()
@@ -188,24 +182,26 @@ class BiliTest {
 
         // Rejects insecure public http
         assertTrue(store.saveConfig("http://public.example.com", "tok", "").isFailure)
-        assertTrue(store.saveConfig("https://bili.example.com", "tok", "sess").isSuccess)
+        assertTrue(store.saveConfig("https://bili.example.com", "tok", "").isSuccess)
         assertTrue(store.state.value.config.isReady)
+        assertFalse(store.state.value.config.hasSessdata)
 
-        // Batch limit rejects entire paste when deduplicated added > remaining room
-        val first9 = (1..9).joinToString(" ") { "BV100000000$it" }
-        assertTrue(store.addFromText(first9).accepted)
-        assertEquals(9, store.state.value.draftItems.size)
-        val over = store.addFromText("BV1000000001 BV1AAAAAAAAA BV1BBBBBBBBB")
-        assertFalse(over.accepted)
-        assertEquals(9, store.state.value.draftItems.size)
-        // 1 duplicate + 1 new fits exactly into remaining slot (1)
-        val exactFit = store.addFromText("BV1000000001 BV1AAAAAAAAA")
-        assertTrue(exactFit.accepted)
-        assertEquals(10, store.state.value.draftItems.size)
+        // Without SESSDATA, skipAiSubtitle cannot be enabled
+        store.setSkipAiSubtitle(true)
+        assertFalse(store.state.value.skipAiSubtitle)
 
-        // Reset draft and test async 202 submit + missing grace window
-        store.state.value.draftItems.toList().forEach { store.removeDraftItem(it) }
-        store.addFromText("BV1TestDemo1")
+        // Enabling SESSDATA allows skipAiSubtitle
+        assertTrue(store.saveConfig("https://bili.example.com", "tok", "sess").isSuccess)
+        assertTrue(store.state.value.config.hasSessdata)
+
+        // Empty and non-Bili texts fail without calling API
+        assertFalse(store.submitFromText("   ").ok)
+        assertFalse(store.submitFromText("hello world").ok)
+        assertEquals(0, api.submitCalls)
+
+        // Multi-link paste submits only the first link and auto-resets skipAiSubtitle on success
+        store.setSkipAiSubtitle(true)
+        assertTrue(store.state.value.skipAiSubtitle)
         api.nextSubmit = Result.success(
             BiliSubmitOutcome(
                 accepted = true,
@@ -215,11 +211,15 @@ class BiliTest {
                 p = 1,
             ),
         )
-        val submitFb = store.submitDraft()
+        val submitFb = store.submitFromText("BV1TestDemo1 BV1AAAAAAAAA")
         assertTrue(submitFb.ok)
         assertNull(submitFb.openDetail)
+        assertEquals(1, api.submitCalls)
+        assertEquals(true, api.lastSkipAi)
+        assertTrue(submitFb.message.contains("已取第 1 条链接"))
+        assertFalse(store.state.value.skipAiSubtitle)
+        assertEquals("BV1TestDemo1", store.state.value.tasks.first().bv)
         assertEquals(BiliTaskState.RUNNING, store.state.value.tasks.first().state)
-        assertTrue(store.state.value.draftItems.isEmpty())
 
         // Within 2-minute grace window, remote "missing" is ignored
         api.nextStatus = Result.success(
@@ -265,8 +265,7 @@ class BiliTest {
                 p = cached.p,
             ),
         )
-        store.addFromText("BV1TestDemo1")
-        val fb = store.submitDraft()
+        val fb = store.submitFromText("BV1TestDemo1")
         assertEquals("BV1TestDemo1" to 1, fb.openDetail)
 
         // Re-opening hits local cache with 0 stream calls
@@ -276,55 +275,45 @@ class BiliTest {
         assertEquals(0, api.streamCalls)
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun shortLinkResolutionReplacesChipAndDoesNotPoisonCacheOnFailure() = runTest {
+    fun shortLinkSubmitResolvesAndDoesNotPoisonCacheOnFailure() = runTest {
         val secretStore = EncryptingSecretStore(FakeCrypto(), FakeBackend())
         val storage = FakeLocalStorage()
         val api = FakeBiliApi()
-        val storeScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-        try {
-            val store = BiliStore(
-                secretStore,
-                api,
-                storage,
-                nowMs = { 10_000L },
-                backgroundScope = storeScope,
-            )
-            store.saveConfig("https://bili.example.com", "tok", "")
+        val store = BiliStore(
+            secretStore,
+            api,
+            storage,
+            nowMs = { 10_000L },
+            backgroundScope = backgroundScope,
+        )
+        store.saveConfig("https://bili.example.com", "tok", "sess")
+        store.setSkipAiSubtitle(true)
 
-            // 1. Successful share short link replaces chip in-place
-            api.nextShort = Result.success(BiliRef("BV1TestDemo1", 1))
-            assertTrue("add ok short should succeed", store.addFromText("【测试视频】 https://b23.tv/demo123").accepted)
-            advanceUntilIdle()
-            assertEquals("short chip should resolve to BV", listOf("BV1TestDemo1"), store.state.value.draftItems)
-            store.removeDraftItem("BV1TestDemo1")
+        // 1. Temporary short link failure reports submitError and preserves skipAiSubtitle for retry
+        api.nextShort = Result.failure(IllegalStateException("短链打开超时"))
+        val failFb = store.submitFromText("【失败测试】 https://b23.tv/fail123")
+        assertFalse("failing short submit should fail", failFb.ok)
+        assertNotNull("submitError should explain failure", store.state.value.submitError)
+        assertTrue("skipAiSubtitle should be preserved on failure", store.state.value.skipAiSubtitle)
 
-            // 2. Temporary short link failure retains token and sets note; retry via submit succeeds
-            api.nextShort = Result.failure(IllegalStateException("短链打开超时"))
-            assertTrue("add failing short should succeed", store.addFromText("【失败测试】 https://b23.tv/fail123").accepted)
-            advanceUntilIdle()
-            assertEquals("failing short should stay in draft", listOf("https://b23.tv/fail123"), store.state.value.draftItems)
-            assertNotNull("draftNote should explain failure", store.state.value.draftNote)
-
-            api.nextShort = Result.success(BiliRef("BV1RetryOk12", 2))
-            api.nextSubmit = Result.success(
-                BiliSubmitOutcome(
-                    accepted = true,
-                    running = true,
-                    stage = "已受理",
-                    bv = "BV1RetryOk12",
-                    p = 2,
-                ),
-            )
-            val submitFb = store.submitDraft()
-            assertTrue("submit retry should succeed: ${submitFb.message}", submitFb.ok)
-            assertTrue("draft should clear after submit", store.state.value.draftItems.isEmpty())
-            assertEquals("BV1RetryOk12", store.state.value.tasks.first().bv)
-            assertEquals(2, store.state.value.tasks.first().p)
-        } finally {
-            storeScope.cancel()
-        }
+        // 2. Retrying after recovery resolves, submits with skipAi=true, and resets the switch
+        api.nextShort = Result.success(BiliRef("BV1RetryOk12", 2))
+        api.nextSubmit = Result.success(
+            BiliSubmitOutcome(
+                accepted = true,
+                running = true,
+                stage = "已受理",
+                bv = "BV1RetryOk12",
+                p = 2,
+            ),
+        )
+        val okFb = store.submitFromText("【失败测试】 https://b23.tv/fail123")
+        assertTrue("submit retry should succeed: ${okFb.message}", okFb.ok)
+        assertEquals(true, api.lastSkipAi)
+        assertFalse("skipAiSubtitle should reset after success", store.state.value.skipAiSubtitle)
+        assertEquals("BV1RetryOk12", store.state.value.tasks.first().bv)
+        assertEquals(2, store.state.value.tasks.first().p)
     }
 
     // ---------- Fakes ----------
@@ -333,6 +322,8 @@ class BiliTest {
         var nextShort: Result<BiliRef> = Result.success(BiliRef("BV1TestDemo1", 1))
         var nextSubmit: Result<BiliSubmitOutcome> = Result.failure(IllegalStateException("unset"))
         var nextStatus: Result<List<BiliStatusItem>> = Result.success(emptyList())
+        var submitCalls = 0
+        var lastSkipAi: Boolean? = null
         var streamCalls = 0
 
         override suspend fun resolveShortUrl(shortUrl: String): Result<BiliRef> = nextShort
@@ -342,7 +333,11 @@ class BiliTest {
             bv: String,
             p: Int,
             skipAi: Boolean,
-        ): Result<BiliSubmitOutcome> = nextSubmit
+        ): Result<BiliSubmitOutcome> {
+            submitCalls++
+            lastSkipAi = skipAi
+            return nextSubmit
+        }
 
         override suspend fun fetchSummaryStream(
             config: BiliConfig,

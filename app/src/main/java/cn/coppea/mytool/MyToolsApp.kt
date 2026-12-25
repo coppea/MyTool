@@ -65,7 +65,6 @@ fun MyToolsApp(container: AppContainer) {
                 if (event == null) return@collect
                 container.consumeSharedText(event.id)
                 if (BiliRefs.looksBili(event.text)) {
-                    val feedback = container.biliStore.addFromText(event.text)
                     val currentRoute = runCatching {
                         nav.decodeRoute(nav.mochiNavigator.current)
                     }.getOrNull()
@@ -74,7 +73,14 @@ fun MyToolsApp(container: AppContainer) {
                         currentRoute is AppRoute.BiliDetail -> nav.pop()
                         else -> nav.push(AppRoute.Feature(FeatureId.BILI.key))
                     }
-                    if (feedback.message.isNotBlank()) {
+                    val feedback = container.biliStore.submitFromText(
+                        event.text,
+                        emptyMessage = "未识别到 B 站链接",
+                    )
+                    if (feedback.openDetail != null) {
+                        toast.show(feedback.message)
+                        nav.push(AppRoute.BiliDetail(bv = feedback.openDetail.first, p = feedback.openDetail.second))
+                    } else if (feedback.message.isNotBlank()) {
                         toast.show(feedback.message)
                     }
                 } else {

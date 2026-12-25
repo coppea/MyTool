@@ -1,10 +1,10 @@
 package cn.coppea.mytool.feature.bili
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -34,13 +34,11 @@ import ui.feice.mochi.basic.MochiBarGroupItem
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
-import ui.feice.mochi.basic.MochiChip
-import ui.feice.mochi.basic.MochiChipGroup
 import ui.feice.mochi.basic.MochiDialog
 import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiEmptyState
-import ui.feice.mochi.basic.MochiRemovableChip
+import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiLucideIcon
@@ -56,7 +54,6 @@ import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiLazyCompactTitleScaffold
 import ui.feice.mochi.theme.MochiTheme
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BiliScreen(
     store: BiliStore,
@@ -170,76 +167,63 @@ fun BiliScreen(
         // Route B: cardless action stage directly on groupedBackground
         item(key = "composer") {
             Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                if (state.draftItems.isNotEmpty()) {
-                    MochiChipGroup(
-                        wrap = true,
-                        contentPadding = PaddingValues(0.dp),
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    MochiButton(
+                        onClick = {
+                            val text = clipboardHelper.readText().orEmpty()
+                            scope.launch {
+                                val feedback = store.submitFromText(text)
+                                if (feedback.openDetail != null) {
+                                    toast.show(feedback.message)
+                                    onOpenDetail(feedback.openDetail.first, feedback.openDetail.second)
+                                } else if (feedback.message.isNotBlank()) {
+                                    toast.show(feedback.message)
+                                }
+                            }
+                        },
+                        enabled = !state.submitting,
+                        style = MochiButtonStyle.Filled,
                     ) {
-                        state.draftItems.forEach { item ->
-                            MochiRemovableChip(
-                                label = BiliRefs.chipLabel(item),
-                                onRemove = { store.removeDraftItem(item) },
+                        Text(if (state.submitting) "提交中…" else "粘贴并总结")
+                    }
+
+                    if (state.config.hasSessdata) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "不用 AI 字幕",
+                                style = MochiTheme.textStyles.subhead,
+                                color = if (state.skipAiSubtitle) cs.onSurface else cs.onSurfaceVariant,
+                                modifier = Modifier.clickable(
+                                    enabled = !state.submitting,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    store.setSkipAiSubtitle(!state.skipAiSubtitle)
+                                },
+                            )
+                            MochiSwitch(
+                                checked = state.skipAiSubtitle,
+                                onCheckedChange = { store.setSkipAiSubtitle(it) },
+                                enabled = !state.submitting,
                             )
                         }
                     }
                 }
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    MochiButton(
-                        onClick = {
-                            val text = clipboardHelper.readText().orEmpty()
-                            val feedback = store.addFromText(text)
-                            toast.show(feedback.message)
-                        },
-                        enabled = !state.submitting && state.draftItems.size < BiliRefs.BATCH_MAX,
-                        style = MochiButtonStyle.Tonal,
-                    ) {
-                        Text("粘贴链接")
-                    }
-
-                    MochiButton(
-                        onClick = {
-                            scope.launch {
-                                val feedback = store.submitDraft()
-                                if (feedback.openDetail != null) {
-                                    toast.show(feedback.message)
-                                    onOpenDetail(feedback.openDetail.first, feedback.openDetail.second)
-                                } else if (feedback.ok) {
-                                    toast.show(feedback.message)
-                                }
-                            }
-                        },
-                        enabled = !state.submitting && state.draftItems.isNotEmpty(),
-                        style = MochiButtonStyle.Filled,
-                    ) {
-                        val label = when {
-                            state.submitting -> "提交中"
-                            state.draftItems.size > 1 -> "开始总结（${state.draftItems.size}）"
-                            else -> "开始总结"
-                        }
-                        Text(label)
-                    }
-
-                    MochiChip(
-                        label = "不用 AI 字幕",
-                        selected = state.skipAiSubtitle,
-                        onClick = { store.toggleSkipAiSubtitle() },
-                        showCheck = true,
-                        enabled = !state.submitting,
-                    )
-                }
-
-                val infoText = state.submitProgress ?: state.draftNote
-                if (!infoText.isNullOrBlank()) {
+                val progressText = state.submitProgress
+                if (!progressText.isNullOrBlank()) {
                     Text(
-                        text = infoText,
+                        text = progressText,
                         style = MochiTheme.textStyles.footnote,
                         color = cs.onSurfaceVariant,
                     )
@@ -258,7 +242,7 @@ fun BiliScreen(
             item(key = "empty-tasks") {
                 MochiEmptyState(
                     title = "暂无任务",
-                    message = "粘贴链接，或在 B 站点击分享到本工具。",
+                    message = "点击「粘贴并总结」，或在 B 站分享到本工具。",
                     icon = { MochiLucideIcon("tv", size = 34.dp, tint = cs.primary) },
                     modifier = Modifier.padding(top = 24.dp),
                 )

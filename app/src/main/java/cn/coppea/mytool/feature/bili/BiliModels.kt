@@ -26,6 +26,7 @@ data class BiliConfig(
 ) {
     val normalizedBase: String get() = BaseUrl.normalize(base)
     val isReady: Boolean get() = normalizedBase.isNotEmpty()
+    val hasSessdata: Boolean get() = sessdata.isNotBlank()
 }
 
 data class BiliRef(
@@ -110,15 +111,7 @@ data class BiliLoginCheckResult(
     val reason: String = "",
 )
 
-data class BiliDraftMergeResult(
-    val items: List<String>,
-    val added: Int,
-    val duplicates: Int,
-    val newShorts: List<String>,
-)
-
 object BiliRefs {
-    const val BATCH_MAX = 10
     const val MISSING_GRACE_MS = 2 * 60 * 1000L
     const val FOREGROUND_SYNC_GAP_MS = 60 * 1000L
     const val MAX_TASKS = 100
@@ -135,7 +128,6 @@ object BiliRefs {
     )
     private val TOKEN_DELIM_RE = Regex("[\\s,，、;；]+")
     private val STAGE_PART_RE = Regex("^(.*?)\\s*第\\s*(\\d+)\\s*/\\s*(\\d+)\\s*片$")
-    private val PROTOCOL_RE = Regex("^https?://", RegexOption.IGNORE_CASE)
     private val TUPLE_JSON = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun refOf(input: String): BiliRef {
@@ -174,40 +166,6 @@ object BiliRefs {
     fun looksBili(input: String): Boolean = refOf(input).bv.isNotEmpty() || SHORT_RE.containsMatchIn(input)
 
     fun extractFirstShortUrl(input: String): String? = SHORT_RE.find(input)?.value
-
-    fun refKey(item: String): String {
-        val first = refsOf(item).firstOrNull() ?: return item
-        return first.key
-    }
-
-    fun mergeDraft(existing: List<String>, raw: String): BiliDraftMergeResult {
-        val list = ArrayList(existing)
-        val seen = existing.mapTo(HashSet()) { refKey(it) }
-        val newShorts = ArrayList<String>()
-        var added = 0
-        var duplicates = 0
-        for (ref in refsOf(raw)) {
-            val key = ref.key
-            if (!seen.add(key)) {
-                duplicates++
-                continue
-            }
-            list.add(key)
-            added++
-            if (ref.isShort) {
-                newShorts.add(ref.shortUrl)
-            }
-        }
-        return BiliDraftMergeResult(
-            items = list,
-            added = added,
-            duplicates = duplicates,
-            newShorts = newShorts,
-        )
-    }
-
-    fun chipLabel(item: String): String =
-        if (PROTOCOL_RE.containsMatchIn(item)) item.replaceFirst(PROTOCOL_RE, "") else item
 
     fun videoUrl(bv: String, p: Int = 1, timeSec: Int? = null): String {
         val encodedBv = URLEncoder.encode(bv, Charsets.UTF_8.name())

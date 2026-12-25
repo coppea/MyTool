@@ -12,8 +12,6 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -97,8 +95,6 @@ class SharedPrefsBiliLocalStorage(context: Context) : BiliLocalStorage {
 data class BiliUiState(
     val config: BiliConfig = BiliConfig(),
     val configError: String? = null,
-    val draftItems: List<String> = emptyList(),
-    val draftNote: String? = null,
     val skipAiSubtitle: Boolean = false,
     val submitting: Boolean = false,
     val submitProgress: String? = null,
@@ -111,12 +107,6 @@ data class BiliUiState(
     val detailStage: String? = null,
     val detailError: String? = null,
     val detailResult: BiliSummaryResult? = null,
-)
-
-data class BiliAddFeedback(
-    val accepted: Boolean,
-    val message: String,
-    val isError: Boolean = false,
 )
 
 data class BiliSubmitFeedback(
@@ -195,6 +185,7 @@ class BiliStore(
                     config = next,
                     configError = null,
                     submitError = null,
+                    skipAiSubtitle = if (sessdata.isEmpty()) false else it.skipAiSubtitle,
                 )
             }
             Result.success(next)
@@ -210,6 +201,7 @@ class BiliStore(
                 config = BiliConfig(),
                 configError = null,
                 submitError = null,
+                skipAiSubtitle = false,
             )
         }
         Result.success(Unit)
@@ -230,103 +222,46 @@ class BiliStore(
         return api.checkLogin(tempCfg, sess)
     }
 
-    fun addFromText(rawText: String): BiliAddFeedback {
-        val trimmed = rawText.trim()
-        if (trimmed.isEmpty()) {
-            return BiliAddFeedback(accepted = false, message = "剪贴板为空", isError = true)
-        }
-        if (!BiliRefs.looksBili(trimmed)) {
-            return BiliAddFeedback(accepted = false, message = "未识别到 B 站链接", isError = true)
-        }
-        val current = _state.value.draftItems
-        if (current.size >= BiliRefs.BATCH_MAX) {
-            return BiliAddFeedback(
-                accepted = false,
-                message = "最多 ${BiliRefs.BATCH_MAX} 条，先移除几条再加",
-                isError = true,
-            )
-        }
-        val merged = BiliRefs.mergeDraft(current, trimmed)
-        val room = BiliRefs.BATCH_MAX - current.size
-        if (merged.added > room) {
-            return BiliAddFeedback(
-                accepted = false,
-                message = "最多 ${BiliRefs.BATCH_MAX} 条，这次有 ${merged.added} 条没加",
-                isError = true,
-            )
-        }
-        if (merged.added == 0) {
-            return BiliAddFeedback(accepted = true, message = "这些链接已在队列中")
-        }
-        _state.update {
-            it.copy(
-                draftItems = merged.items,
-                draftNote = null,
-                submitError = null,
-            )
-        }
-        if (merged.newShorts.isNotEmpty()) {
-            backgroundScope.launch { resolveShorts(merged.newShorts) }
-        }
-        val msg = if (merged.duplicates > 0) {
-            "已添加 ${merged.added} 条，${merged.duplicates} 条重复"
-        } else {
-            "已添加 ${merged.added} 条"
-        }
-        return BiliAddFeedback(accepted = true, message = msg)
-    }
-
-    fun removeDraftItem(item: String) {
-        val key = BiliRefs.refKey(item)
+    fun setSkipAiSubtitle(skip: Boolean) {
         _state.update { st ->
-            val next = st.draftItems.filterNot { BiliRefs.refKey(it) == key }
-            if (next.size == st.draftItems.size) {
-                st
-            } else {
-                st.copy(
-                    draftItems = next,
-                    draftNote = null,
-                    submitError = null,
-                )
-            }
+            st.copy(skipAiSubtitle = if (st.config.hasSessdata) skip else false)
         }
     }
 
-    fun toggleSkipAiSubtitle() {
-        _state.update { it.copy(skipAiSubtitle = !it.skipAiSubtitle) }
-    }
-
-    suspend fun submitDraft(): BiliSubmitFeedback {
+    suspend fun submitFromText(
+        rawText: String,
+        emptyMessage: String = "剪贴板为空",
+    ): BiliSubmitFeedback {
         val current = _state.value
         if (current.submitting) {
-            return BiliSubmitFeedback(ok = false, message = "正在提交上一批任务")
+            return BiliSubmitFeedback(ok = false, message = "正在提交上一条任务")
         }
         if (!current.config.isReady) {
             return BiliSubmitFeedback(ok = false, message = "请先配置总结服务地址")
         }
-        val snapshot = current.draftItems
-        if (snapshot.isEmpty()) {
-            return BiliSubmitFeedback(ok = false, message = "先粘贴 B 站链接")
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) {
+            _state.update { it.copy(submitError = null) }
+            return BiliSubmitFeedback(ok = false, message = emptyMessage)
         }
-        val refs = BiliRefs.refsOf(snapshot.joinToString("\n"))
+        val refs = BiliRefs.refsOf(trimmed)
         if (refs.isEmpty()) {
-            return BiliSubmitFeedback(ok = false, message = "未识别到有效 BV 号或短链")
+            return BiliSubmitFeedback(ok = false, message = "未识别到 B 站链接")
         }
+        val ref = refs.first()
+        val hadMultiple = refs.size > 1
+        val effectiveSkipAi = current.config.hasSessdata && current.skipAiSubtitle
 
         _state.update {
             it.copy(
                 submitting = true,
-                submitProgress = if (refs.size > 1) "正在提交 0/${refs.size}…" else "正在提交…",
+                submitProgress = if (ref.isShort) "正在解析短链…" else "正在提交…",
                 submitError = null,
             )
         }
 
         return try {
-            if (refs.size == 1) {
-                submitSingle(current.config, refs.first(), current.skipAiSubtitle, snapshot)
-            } else {
-                submitBatch(current.config, refs, current.skipAiSubtitle, snapshot)
-            }
+            submitSingle(current.config, ref, effectiveSkipAi, hadMultiple)
         } finally {
             _state.update {
                 it.copy(
@@ -341,14 +276,16 @@ class BiliStore(
         config: BiliConfig,
         ref: BiliRef,
         skipAi: Boolean,
-        snapshot: List<String>,
+        hadMultiple: Boolean,
     ): BiliSubmitFeedback {
         val resolved = if (ref.isShort) {
-            resolveOnce(ref.shortUrl).getOrElse { err ->
+            val r = resolveOnce(ref.shortUrl).getOrElse { err ->
                 val msg = err.message ?: "短链解析失败"
                 _state.update { it.copy(submitError = msg) }
                 return BiliSubmitFeedback(ok = false, message = msg)
             }
+            _state.update { it.copy(submitProgress = "正在提交…") }
+            r
         } else {
             ref
         }
@@ -373,7 +310,8 @@ class BiliStore(
             return BiliSubmitFeedback(ok = false, message = msg)
         }
 
-        clearDraftIfUnchanged(snapshot)
+        _state.update { it.copy(skipAiSubtitle = false) }
+        val multiSuffix = if (hadMultiple) "（已取第 1 条链接）" else ""
 
         val result = outcome.result
         if (result != null) {
@@ -391,7 +329,7 @@ class BiliStore(
             )
             return BiliSubmitFeedback(
                 ok = true,
-                message = if (result.cached) "已命中缓存" else "总结已生成",
+                message = (if (result.cached) "已命中缓存" else "总结已生成") + multiSuffix,
                 openDetail = result.bv to result.p,
             )
         }
@@ -408,83 +346,8 @@ class BiliStore(
         )
         return BiliSubmitFeedback(
             ok = true,
-            message = if (outcome.duplicate) "已在后台处理中" else "已受理，后台正在总结",
+            message = (if (outcome.duplicate) "已在后台处理中" else "已受理，后台正在总结") + multiSuffix,
         )
-    }
-
-    private suspend fun submitBatch(
-        config: BiliConfig,
-        refs: List<BiliRef>,
-        skipAi: Boolean,
-        snapshot: List<String>,
-    ): BiliSubmitFeedback {
-        var okCount = 0
-        var lastError = ""
-        refs.forEachIndexed { idx, ref ->
-            _state.update { it.copy(submitProgress = "正在提交 ${idx + 1}/${refs.size}…") }
-            val resolved = if (ref.isShort) {
-                resolveOnce(ref.shortUrl).getOrElse { err ->
-                    lastError = err.message ?: "短链解析失败"
-                    return@forEachIndexed
-                }
-            } else {
-                ref
-            }
-            if (resolved.bv.isEmpty()) {
-                lastError = "链接里没有 BV 号"
-                return@forEachIndexed
-            }
-            upsertTask(
-                BiliTask(
-                    bv = resolved.bv,
-                    p = resolved.p,
-                    state = BiliTaskState.PENDING,
-                    at = nowMs(),
-                ),
-            )
-            val outcome = api.submitAsync(config, resolved.bv, resolved.p, skipAi).getOrElse { err ->
-                lastError = err.message ?: "提交失败"
-                return@forEachIndexed
-            }
-            okCount++
-            val result = outcome.result
-            if (result != null) {
-                storage.saveResult(result)
-                upsertTask(
-                    BiliTask(
-                        bv = result.bv,
-                        p = result.p,
-                        title = result.title,
-                        at = nowMs(),
-                        state = BiliTaskState.SUMMARY_READY,
-                        imaOk = result.imaOk,
-                        duration = result.duration,
-                    ),
-                )
-            } else {
-                upsertTask(
-                    BiliTask(
-                        bv = outcome.bv.ifBlank { resolved.bv },
-                        p = outcome.p,
-                        state = BiliTaskState.RUNNING,
-                        stage = outcome.stage.ifBlank { "已受理" },
-                        at = nowMs(),
-                    ),
-                )
-            }
-        }
-        if (okCount > 0) {
-            pendingFreshCheck = true
-            clearDraftIfUnchanged(snapshot)
-        }
-        if (okCount == refs.size) {
-            return BiliSubmitFeedback(ok = true, message = "已提交 $okCount 条任务")
-        }
-        val msg = "$okCount 条已提交，${refs.size - okCount} 条失败${if (lastError.isNotEmpty()) "：$lastError" else ""}"
-        if (okCount == 0 && lastError.isNotEmpty()) {
-            _state.update { it.copy(submitError = msg) }
-        }
-        return BiliSubmitFeedback(ok = okCount > 0, message = msg)
     }
 
     suspend fun refreshStatus(force: Boolean = false): Result<BiliSyncFeedback> {
@@ -608,7 +471,7 @@ class BiliStore(
 
     private fun fetchDetailInternal(bv: String, p: Int, seq: Long, scope: CoroutineScope) {
         val cfg = _state.value.config
-        val skipAi = _state.value.skipAiSubtitle
+        val skipAi = _state.value.config.hasSessdata && _state.value.skipAiSubtitle
         if (!cfg.isReady) {
             _state.update { it.copy(detailError = "请先配置总结服务地址") }
             return
@@ -654,38 +517,6 @@ class BiliStore(
         }
     }
 
-    private suspend fun resolveShorts(tokens: List<String>) {
-        val pending = tokens.distinct().filter { it in _state.value.draftItems }
-        if (pending.isEmpty()) return
-        val results = coroutineScope {
-            pending.map { token ->
-                async { token to resolveOnce(token) }
-            }.awaitAll()
-        }
-        var failedCount = 0
-        var lastWhy = ""
-        for ((token, res) in results) {
-            if (token !in _state.value.draftItems) continue
-            res.onSuccess { ref ->
-                if (ref.bv.isEmpty()) {
-                    failedCount++
-                    lastWhy = "解析不出 BV"
-                    return@onSuccess
-                }
-                applyResolvedShort(token, BiliRefs.labelOf(ref.bv, ref.p))
-            }.onFailure { err ->
-                failedCount++
-                val msg = err.message.orEmpty()
-                lastWhy = if (msg.contains("打不开") || msg.contains("超时")) "网络打不开" else "解析不出 BV"
-            }
-        }
-        if (failedCount > 0 && !_state.value.submitting) {
-            _state.update {
-                it.copy(draftNote = "$failedCount 个短链没解析出来（$lastWhy），提交时会再试")
-            }
-        }
-    }
-
     private suspend fun resolveOnce(token: String): Result<BiliRef> {
         val cached = shortCache[token]
         if (cached != null && !cached.isCancelled) {
@@ -711,25 +542,6 @@ class BiliStore(
         } catch (e: CancellationException) {
             shortCache.remove(token)
             throw e
-        }
-    }
-
-    private fun applyResolvedShort(token: String, resolvedLabel: String) {
-        _state.update { st ->
-            if (st.submitting || token !in st.draftItems) return@update st
-            val duplicate = st.draftItems.any { it != token && BiliRefs.refKey(it) == resolvedLabel }
-            val next = if (duplicate) {
-                st.draftItems.filterNot { it == token }
-            } else {
-                st.draftItems.map { if (it == token) resolvedLabel else it }
-            }
-            st.copy(draftItems = next)
-        }
-    }
-
-    private fun clearDraftIfUnchanged(snapshot: List<String>) {
-        _state.update { st ->
-            if (st.draftItems == snapshot) st.copy(draftItems = emptyList(), draftNote = null) else st
         }
     }
 
