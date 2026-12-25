@@ -19,7 +19,11 @@ import cn.coppea.mytool.feature.bili.BiliSubmitOutcome
 import cn.coppea.mytool.feature.bili.BiliSummaryResult
 import cn.coppea.mytool.feature.bili.BiliTask
 import cn.coppea.mytool.feature.bili.BiliTaskState
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -278,38 +282,49 @@ class BiliTest {
         val secretStore = EncryptingSecretStore(FakeCrypto(), FakeBackend())
         val storage = FakeLocalStorage()
         val api = FakeBiliApi()
-        val store = BiliStore(secretStore, api, storage, nowMs = { 10_000L }, backgroundScope = backgroundScope)
-        store.saveConfig("https://bili.example.com", "tok", "")
+        val storeScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            val store = BiliStore(
+                secretStore,
+                api,
+                storage,
+                nowMs = { 10_000L },
+                backgroundScope = storeScope,
+            )
+            store.saveConfig("https://bili.example.com", "tok", "")
 
-        // 1. Successful share short link replaces chip in-place
-        api.nextShort = Result.success(BiliRef("BV1TestDemo1", 1))
-        assertTrue(store.addFromText("【测试视频】 https://b23.tv/demo123").accepted)
-        advanceUntilIdle()
-        assertEquals(listOf("BV1TestDemo1"), store.state.value.draftItems)
-        store.removeDraftItem("BV1TestDemo1")
+            // 1. Successful share short link replaces chip in-place
+            api.nextShort = Result.success(BiliRef("BV1TestDemo1", 1))
+            assertTrue("add ok short should succeed", store.addFromText("【测试视频】 https://b23.tv/demo123").accepted)
+            advanceUntilIdle()
+            assertEquals("short chip should resolve to BV", listOf("BV1TestDemo1"), store.state.value.draftItems)
+            store.removeDraftItem("BV1TestDemo1")
 
-        // 2. Temporary short link failure retains token and sets note; retry via submit succeeds
-        api.nextShort = Result.failure(IllegalStateException("短链打开超时"))
-        assertTrue(store.addFromText("【失败测试】 https://b23.tv/fail123").accepted)
-        advanceUntilIdle()
-        assertEquals(listOf("https://b23.tv/fail123"), store.state.value.draftItems)
-        assertNotNull(store.state.value.draftNote)
+            // 2. Temporary short link failure retains token and sets note; retry via submit succeeds
+            api.nextShort = Result.failure(IllegalStateException("短链打开超时"))
+            assertTrue("add failing short should succeed", store.addFromText("【失败测试】 https://b23.tv/fail123").accepted)
+            advanceUntilIdle()
+            assertEquals("failing short should stay in draft", listOf("https://b23.tv/fail123"), store.state.value.draftItems)
+            assertNotNull("draftNote should explain failure", store.state.value.draftNote)
 
-        api.nextShort = Result.success(BiliRef("BV1RetryOk123", 2))
-        api.nextSubmit = Result.success(
-            BiliSubmitOutcome(
-                accepted = true,
-                running = true,
-                stage = "已受理",
-                bv = "BV1RetryOk123",
-                p = 2,
-            ),
-        )
-        val submitFb = store.submitDraft()
-        assertTrue(submitFb.ok)
-        assertTrue(store.state.value.draftItems.isEmpty())
-        assertEquals("BV1RetryOk123", store.state.value.tasks.first().bv)
-        assertEquals(2, store.state.value.tasks.first().p)
+            api.nextShort = Result.success(BiliRef("BV1RetryOk12", 2))
+            api.nextSubmit = Result.success(
+                BiliSubmitOutcome(
+                    accepted = true,
+                    running = true,
+                    stage = "已受理",
+                    bv = "BV1RetryOk12",
+                    p = 2,
+                ),
+            )
+            val submitFb = store.submitDraft()
+            assertTrue("submit retry should succeed: ${submitFb.message}", submitFb.ok)
+            assertTrue("draft should clear after submit", store.state.value.draftItems.isEmpty())
+            assertEquals("BV1RetryOk12", store.state.value.tasks.first().bv)
+            assertEquals(2, store.state.value.tasks.first().p)
+        } finally {
+            storeScope.cancel()
+        }
     }
 
     // ---------- Fakes ----------
