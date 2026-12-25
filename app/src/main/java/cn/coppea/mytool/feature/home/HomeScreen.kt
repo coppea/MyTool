@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,7 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -28,19 +28,22 @@ import cn.coppea.mytool.core.registry.FeatureDescriptor
 import kotlinx.collections.immutable.toImmutableList
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.Text
+import ui.feice.mochi.effect.content.MochiMorphIcon
 import ui.feice.mochi.icons.MochiLucideIcon
+import ui.feice.mochi.icons.rememberMochiLucideIcon
 import ui.feice.mochi.list.MochiEditableGrid
+import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.navigation.MochiLargeTitleScaffold
+import ui.feice.mochi.navigation.mochiNavSource
+import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
 
-/**
- * Home screen intentionally performs zero network requests.
- * Features are loaded solely from [FeatureDescriptor] entries persisted in local order.
- */
 @Composable
 fun HomeScreen(
     features: List<FeatureDescriptor>,
+    spans: Map<String, Int>,
     onMoveFeature: (from: Int, to: Int) -> Unit,
+    onSpanChange: (FeatureDescriptor, Int) -> Unit,
     onOpenFeature: (FeatureDescriptor) -> Unit,
     onOpenAppearance: () -> Unit,
 ) {
@@ -49,18 +52,24 @@ fun HomeScreen(
 
     MochiLargeTitleScaffold(
         title = "我的工具",
-        subtitle = if (editingOrder) "长按拖动调整顺序" else null,
+        subtitle = if (editingOrder) "拖动排序或调整卡片宽度" else null,
         scrollState = scrollState,
         actions = {
+            val editIconName = if (editingOrder) "check" else "pencil"
+            val editIconVector = rememberMochiLucideIcon(editIconName)
             MochiBarIconButton(
                 onClick = { editingOrder = !editingOrder },
                 modifier = Modifier.semantics {
-                    contentDescription = if (editingOrder) "完成排序" else "调整顺序"
+                    contentDescription = if (editingOrder) "完成编辑" else "整理工具"
                 },
                 navId = "home.edit",
-                contentKey = if (editingOrder) "check" else "pencil",
+                contentKey = editIconName,
             ) {
-                MochiLucideIcon(if (editingOrder) "check" else "pencil")
+                if (editIconVector != null) {
+                    MochiMorphIcon(editIconVector)
+                } else {
+                    MochiLucideIcon(editIconName)
+                }
             }
             MochiBarIconButton(
                 onClick = onOpenAppearance,
@@ -77,13 +86,13 @@ fun HomeScreen(
             key = { it.id.key },
             onMove = onMoveFeature,
             editing = editingOrder,
-            onItemClick = { feature ->
-                if (!editingOrder) onOpenFeature(feature)
-            },
+            span = { feature -> spans[feature.id.key] ?: feature.defaultSpan },
+            onSpanChange = onSpanChange,
+            onItemClick = if (editingOrder) null else ({ feature -> onOpenFeature(feature) }),
             scrollState = scrollState,
-            rowHeight = 116.dp,
-        ) { feature, _ ->
-            FeatureTile(feature = feature)
+            rowHeight = 112.dp,
+        ) { feature, actualSpan ->
+            FeatureTile(feature = feature, actualSpan = actualSpan)
         }
 
         Text(
@@ -98,43 +107,90 @@ fun HomeScreen(
 }
 
 @Composable
-private fun FeatureTile(feature: FeatureDescriptor) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-        horizontalAlignment = Alignment.Start,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(MochiTheme.shapes.small)
-                .background(Color(feature.accentColor)),
-            contentAlignment = Alignment.Center,
+private fun FeatureTile(
+    feature: FeatureDescriptor,
+    actualSpan: Int,
+) {
+    val containerColor = MochiDefaults.groupedContainer()
+    val tileModifier = Modifier
+        .fillMaxSize()
+        .mochiNavSource("tool-${feature.id.key}", MochiListDefaults.SectionCorner, containerColor)
+        .padding(MochiDefaults.PageHorizontalPadding)
+
+    if (actualSpan >= 2) {
+        Row(
+            modifier = tileModifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(MochiTheme.shapes.medium)
+                    .background(MochiTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                MochiLucideIcon(
+                    name = feature.iconName,
+                    size = 24.dp,
+                    tint = MochiTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = feature.title,
+                    style = MochiTheme.textStyles.headlineSmall,
+                    color = MochiTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = feature.subtitle,
+                    style = MochiTheme.textStyles.footnote,
+                    color = MochiTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            MochiLucideIcon(
+                name = "chevron-right",
+                size = 18.dp,
+                tint = MochiTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    } else {
+        Column(
+            modifier = tileModifier,
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.Start,
         ) {
             MochiLucideIcon(
                 name = feature.iconName,
-                size = 20.dp,
-                tint = Color.White,
+                size = 28.dp,
+                tint = MochiTheme.colorScheme.primary,
             )
-        }
 
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = feature.title,
-                style = MochiTheme.textStyles.body,
-                color = MochiTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = feature.subtitle,
-                style = MochiTheme.textStyles.footnote,
-                color = MochiTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = feature.title,
+                    style = MochiTheme.textStyles.body,
+                    color = MochiTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = feature.subtitle,
+                    style = MochiTheme.textStyles.footnote,
+                    color = MochiTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

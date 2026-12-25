@@ -29,6 +29,7 @@ import ui.feice.mochi.navigation.typed.rememberMochiTypedNavigator
 fun MyToolsApp(container: AppContainer) {
     val appearance by container.appearanceStore.config.collectAsState()
     val features by container.featureOrderStore.order.collectAsState()
+    val spans by container.featureOrderStore.spans.collectAsState()
 
     MyToolsTheme(config = appearance) {
         val nav = rememberMochiTypedNavigator(AppRoute.Home)
@@ -63,8 +64,15 @@ fun MyToolsApp(container: AppContainer) {
                     entry<AppRoute.Home> {
                         HomeScreen(
                             features = features,
+                            spans = spans,
                             onMoveFeature = { from, to -> container.featureOrderStore.move(from, to) },
-                            onOpenFeature = { descriptor -> nav.push(AppRoute.Feature(descriptor.id.key)) },
+                            onSpanChange = { feature, span -> container.featureOrderStore.setSpan(feature.id, span) },
+                            onOpenFeature = { descriptor ->
+                                nav.push(
+                                    AppRoute.Feature(descriptor.id.key),
+                                    from = "tool-${descriptor.id.key}",
+                                )
+                            },
                             onOpenAppearance = { appearanceSheet.show() },
                         )
                     }
@@ -76,7 +84,6 @@ fun MyToolsApp(container: AppContainer) {
                         } else {
                             PlaceholderFeatureScreen(
                                 feature = descriptor,
-                                secretStore = container.secretStore,
                                 backTitle = backTitle,
                                 onOpenSettings = {
                                     nav.push(AppRoute.FeatureSettings(descriptor.id.key))
@@ -92,8 +99,6 @@ fun MyToolsApp(container: AppContainer) {
                         } else {
                             PlaceholderSettingsScreen(
                                 feature = descriptor,
-                                secretStore = container.secretStore,
-                                toast = toast,
                                 backTitle = backTitle,
                             )
                         }

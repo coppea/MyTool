@@ -5,7 +5,5 @@ data class FeatureDescriptor(
     val title: String,
     val subtitle: String,
     val iconName: String,
-    val accentColor: Long,
-    val plannedPhase: String,
-    val usageFacts: List<Pair<String, String>>,
+    val defaultSpan: Int = 1,
 )
