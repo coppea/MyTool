@@ -23,6 +23,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import cn.coppea.mytool.core.ui.ClipboardHelper
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
@@ -329,7 +332,11 @@ fun SurlScreen(
     )
 }
 
-private fun formatShortDate(iso: String): String {
-    if (iso.length < 10) return ""
-    return iso.substring(5, 10)
+private val ShortDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd")
+
+private fun formatShortDate(epochMs: Long): String {
+    if (epochMs <= 0L) return ""
+    return Instant.ofEpochMilli(epochMs)
+        .atZone(ZoneId.systemDefault())
+        .format(ShortDateFormatter)
 }

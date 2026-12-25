@@ -28,10 +28,11 @@ class SurlClient(
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private data class HttpResult(
+        val status: Int,
+        val contentType: String,
+        val body: String,
+    )
 
     override suspend fun createShort(
         config: SurlConfig,
@@ -39,12 +40,12 @@ class SurlClient(
         slug: String,
         note: String,
     ): SurlLink {
-        val payload = json.encodeToString(SurlCreateRequest(url = url, slug = slug, note = note))
-        val text = execute(config, path = "/api/links", method = "POST", jsonBody = payload)
+        val payload = surlJson.encodeToString(SurlCreateRequest(url = url, slug = slug, note = note))
+        val res = execute(config, path = "/api/links", method = "POST", jsonBody = payload)
         return try {
-            json.decodeFromString(SurlLink.serializer(), text)
-        } catch (e: Exception) {
-            throw SurlApiException("响应解析失败")
+            parseLink(res.body)
+        } catch (_: Exception) {
+            throw SurlApiException("响应解析失败（HTTP ${res.status}, ${res.contentType.ifBlank { "unknown" }}）")
         }
     }
 
@@ -58,11 +59,11 @@ class SurlClient(
         } else {
             ""
         }
-        val text = execute(config, path = "/api/links?limit=$limit$encodedCursor", method = "GET")
+        val res = execute(config, path = "/api/links?limit=$limit$encodedCursor", method = "GET")
         return try {
-            json.decodeFromString(SurlListResponse.serializer(), text)
-        } catch (e: Exception) {
-            throw SurlApiException("列表解析失败")
+            parseListResponse(res.body)
+        } catch (_: Exception) {
+            throw SurlApiException("列表解析失败（HTTP ${res.status}, ${res.contentType.ifBlank { "unknown" }}）")
         }
     }
 
@@ -76,7 +77,7 @@ class SurlClient(
         path: String,
         method: String,
         jsonBody: String? = null,
-    ): String = withContext(Dispatchers.IO) {
+    ): HttpResult = withContext(Dispatchers.IO) {
         val base = BaseUrl.normalize(config.base)
         if (base.isBlank()) {
             val detail = BaseUrl.errorText(config.base).ifBlank { "未配置短链服务地址" }
@@ -89,6 +90,7 @@ class SurlClient(
         val reqBuilder = Request.Builder()
             .url(base + path)
             .header("Authorization", "Bearer ${config.apiToken}")
+            .header("Accept", "application/json")
 
         when (method) {
             "POST" -> reqBuilder.post((jsonBody ?: "{}").toRequestBody(JSON_MEDIA_TYPE))
@@ -103,21 +105,34 @@ class SurlClient(
         }
 
         response.use { res ->
+            val contentType = res.header("Content-Type").orEmpty().substringBefore(';').trim()
             val bodyText = res.body?.string().orEmpty()
             if (res.code >= 400) {
                 val parsed = runCatching {
-                    json.decodeFromString(SurlErrorEnvelope.serializer(), bodyText)
+                    surlJson.decodeFromString(SurlErrorEnvelope.serializer(), bodyText)
                 }.getOrNull()
                 val msg = parsed?.error?.message?.takeIf { it.isNotBlank() }
                     ?: "请求失败（HTTP ${res.code}）"
                 val code = parsed?.error?.code.orEmpty()
                 throw SurlApiException(msg, code = code, status = res.code)
             }
-            bodyText
+            HttpResult(status = res.code, contentType = contentType, body = bodyText)
         }
     }
 
-    private companion object {
-        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    companion object {
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        internal val surlJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+            coerceInputValues = true
+        }
+
+        internal fun parseLink(text: String): SurlLink =
+            surlJson.decodeFromString(SurlLink.serializer(), text)
+
+        internal fun parseListResponse(text: String): SurlListResponse =
+            surlJson.decodeFromString(SurlListResponse.serializer(), text)
     }
 }
