@@ -10,7 +10,7 @@ data class SurlLink(
     val url: String,
     val note: String = "",
     @SerialName("created_at")
-    val createdAt: Long = 0L,
+    val createdAt: String = "",
 )
 
 @Serializable
