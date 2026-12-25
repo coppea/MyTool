@@ -26,7 +26,13 @@ class MainActivity : ComponentActivity() {
 
     private fun handleShareIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
-        val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        val fromExtra = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val fromClip = if (fromExtra.isEmpty()) {
+            intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim().orEmpty()
+        } else {
+            ""
+        }
+        val shared = fromExtra.ifEmpty { fromClip }
         if (shared.isNotEmpty()) {
             container.publishSharedText(shared)
             intent.removeExtra(Intent.EXTRA_TEXT)

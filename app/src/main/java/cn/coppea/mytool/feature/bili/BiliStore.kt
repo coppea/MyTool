@@ -6,9 +6,14 @@ import cn.coppea.mytool.core.registry.FeatureId
 import cn.coppea.mytool.core.security.SecretStore
 import cn.coppea.mytool.core.security.SecureStorageUnavailable
 import cn.coppea.mytool.core.security.StoreCorrupt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -131,6 +136,7 @@ class BiliStore(
     private val api: BiliApi,
     private val storage: BiliLocalStorage,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val backgroundScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) {
     private val scoped = secretStore.scoped(FeatureId.BILI.key)
     private val _state = MutableStateFlow(BiliUiState(tasks = storage.loadTasks()))
@@ -224,7 +230,7 @@ class BiliStore(
         return api.checkLogin(tempCfg, sess)
     }
 
-    fun addFromText(rawText: String, scope: CoroutineScope): BiliAddFeedback {
+    fun addFromText(rawText: String): BiliAddFeedback {
         val trimmed = rawText.trim()
         if (trimmed.isEmpty()) {
             return BiliAddFeedback(accepted = false, message = "剪贴板为空", isError = true)
@@ -260,7 +266,7 @@ class BiliStore(
             )
         }
         if (merged.newShorts.isNotEmpty()) {
-            scope.launch { resolveShorts(merged.newShorts, scope) }
+            backgroundScope.launch { resolveShorts(merged.newShorts) }
         }
         val msg = if (merged.duplicates > 0) {
             "已添加 ${merged.added} 条，${merged.duplicates} 条重复"
@@ -290,7 +296,7 @@ class BiliStore(
         _state.update { it.copy(skipAiSubtitle = !it.skipAiSubtitle) }
     }
 
-    suspend fun submitDraft(scope: CoroutineScope): BiliSubmitFeedback {
+    suspend fun submitDraft(): BiliSubmitFeedback {
         val current = _state.value
         if (current.submitting) {
             return BiliSubmitFeedback(ok = false, message = "正在提交上一批任务")
@@ -317,9 +323,9 @@ class BiliStore(
 
         return try {
             if (refs.size == 1) {
-                submitSingle(current.config, refs.first(), current.skipAiSubtitle, snapshot, scope)
+                submitSingle(current.config, refs.first(), current.skipAiSubtitle, snapshot)
             } else {
-                submitBatch(current.config, refs, current.skipAiSubtitle, snapshot, scope)
+                submitBatch(current.config, refs, current.skipAiSubtitle, snapshot)
             }
         } finally {
             _state.update {
@@ -336,10 +342,9 @@ class BiliStore(
         ref: BiliRef,
         skipAi: Boolean,
         snapshot: List<String>,
-        scope: CoroutineScope,
     ): BiliSubmitFeedback {
         val resolved = if (ref.isShort) {
-            resolveOnce(ref.shortUrl, scope).getOrElse { err ->
+            resolveOnce(ref.shortUrl).getOrElse { err ->
                 val msg = err.message ?: "短链解析失败"
                 _state.update { it.copy(submitError = msg) }
                 return BiliSubmitFeedback(ok = false, message = msg)
@@ -412,14 +417,13 @@ class BiliStore(
         refs: List<BiliRef>,
         skipAi: Boolean,
         snapshot: List<String>,
-        scope: CoroutineScope,
     ): BiliSubmitFeedback {
         var okCount = 0
         var lastError = ""
         refs.forEachIndexed { idx, ref ->
             _state.update { it.copy(submitProgress = "正在提交 ${idx + 1}/${refs.size}…") }
             val resolved = if (ref.isShort) {
-                resolveOnce(ref.shortUrl, scope).getOrElse { err ->
+                resolveOnce(ref.shortUrl).getOrElse { err ->
                     lastError = err.message ?: "短链解析失败"
                     return@forEachIndexed
                 }
@@ -650,12 +654,18 @@ class BiliStore(
         }
     }
 
-    private suspend fun resolveShorts(tokens: List<String>, scope: CoroutineScope) {
+    private suspend fun resolveShorts(tokens: List<String>) {
+        val pending = tokens.distinct().filter { it in _state.value.draftItems }
+        if (pending.isEmpty()) return
+        val results = coroutineScope {
+            pending.map { token ->
+                async { token to resolveOnce(token) }
+            }.awaitAll()
+        }
         var failedCount = 0
         var lastWhy = ""
-        for (token in tokens.distinct()) {
+        for ((token, res) in results) {
             if (token !in _state.value.draftItems) continue
-            val res = resolveOnce(token, scope)
             res.onSuccess { ref ->
                 if (ref.bv.isEmpty()) {
                     failedCount++
@@ -676,19 +686,32 @@ class BiliStore(
         }
     }
 
-    private suspend fun resolveOnce(token: String, scope: CoroutineScope): Result<BiliRef> {
+    private suspend fun resolveOnce(token: String): Result<BiliRef> {
         val cached = shortCache[token]
-        if (cached != null) return cached.await()
-        val deferred = scope.async { api.resolveShortUrl(token) }
+        if (cached != null && !cached.isCancelled) {
+            return try {
+                cached.await()
+            } catch (e: CancellationException) {
+                shortCache.remove(token)
+                throw e
+            }
+        }
+        shortCache.remove(token)
+        val deferred = backgroundScope.async { api.resolveShortUrl(token) }
         shortCache[token] = deferred
         if (shortCache.size > SHORT_CACHE_MAX) {
             shortCache.remove(shortCache.keys.first())
         }
-        val result = deferred.await()
-        if (result.isFailure) {
+        return try {
+            val result = deferred.await()
+            if (result.isFailure) {
+                shortCache.remove(token)
+            }
+            result
+        } catch (e: CancellationException) {
             shortCache.remove(token)
+            throw e
         }
-        return result
     }
 
     private fun applyResolvedShort(token: String, resolvedLabel: String) {

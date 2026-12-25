@@ -195,7 +195,7 @@ fun BiliScreen(
                     MochiButton(
                         onClick = {
                             val text = clipboardHelper.readText().orEmpty()
-                            val feedback = store.addFromText(text, scope)
+                            val feedback = store.addFromText(text)
                             toast.show(feedback.message)
                         },
                         enabled = !state.submitting && state.draftItems.size < BiliRefs.BATCH_MAX,
@@ -207,7 +207,7 @@ fun BiliScreen(
                     MochiButton(
                         onClick = {
                             scope.launch {
-                                val feedback = store.submitDraft(scope)
+                                val feedback = store.submitDraft()
                                 if (feedback.openDetail != null) {
                                     toast.show(feedback.message)
                                     onOpenDetail(feedback.openDetail.first, feedback.openDetail.second)

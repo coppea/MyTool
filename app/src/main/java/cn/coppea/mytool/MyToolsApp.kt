@@ -60,23 +60,26 @@ fun MyToolsApp(container: AppContainer) {
             }
         }
 
-        val sharedEvent by container.sharedEvents.collectAsState()
-        LaunchedEffect(sharedEvent) {
-            val event = sharedEvent ?: return@LaunchedEffect
-            container.consumeSharedText(event.id)
-            if (BiliRefs.looksBili(event.text)) {
-                val feedback = container.biliStore.addFromText(event.text, this)
-                val currentRoute = runCatching {
-                    nav.decodeRoute(nav.mochiNavigator.current)
-                }.getOrNull()
-                if (currentRoute !is AppRoute.Feature || currentRoute.featureKey != FeatureId.BILI.key) {
-                    nav.push(AppRoute.Feature(FeatureId.BILI.key))
+        LaunchedEffect(container) {
+            container.sharedEvents.collect { event ->
+                if (event == null) return@collect
+                container.consumeSharedText(event.id)
+                if (BiliRefs.looksBili(event.text)) {
+                    val feedback = container.biliStore.addFromText(event.text)
+                    val currentRoute = runCatching {
+                        nav.decodeRoute(nav.mochiNavigator.current)
+                    }.getOrNull()
+                    when {
+                        currentRoute is AppRoute.Feature && currentRoute.featureKey == FeatureId.BILI.key -> Unit
+                        currentRoute is AppRoute.BiliDetail -> nav.pop()
+                        else -> nav.push(AppRoute.Feature(FeatureId.BILI.key))
+                    }
+                    if (feedback.message.isNotBlank()) {
+                        toast.show(feedback.message)
+                    }
+                } else {
+                    toast.show("未识别到 B 站链接")
                 }
-                if (feedback.message.isNotBlank()) {
-                    toast.show(feedback.message)
-                }
-            } else {
-                toast.show("未识别到 B 站链接")
             }
         }
 

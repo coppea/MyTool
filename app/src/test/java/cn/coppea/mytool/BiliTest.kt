@@ -19,6 +19,8 @@ import cn.coppea.mytool.feature.bili.BiliSubmitOutcome
 import cn.coppea.mytool.feature.bili.BiliSummaryResult
 import cn.coppea.mytool.feature.bili.BiliTask
 import cn.coppea.mytool.feature.bili.BiliTaskState
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -178,7 +180,7 @@ class BiliTest {
         val secretStore = EncryptingSecretStore(FakeCrypto(), FakeBackend())
         val storage = FakeLocalStorage()
         val api = FakeBiliApi()
-        val store = BiliStore(secretStore, api, storage, nowMs = { clock })
+        val store = BiliStore(secretStore, api, storage, nowMs = { clock }, backgroundScope = backgroundScope)
 
         // Rejects insecure public http
         assertTrue(store.saveConfig("http://public.example.com", "tok", "").isFailure)
@@ -187,19 +189,19 @@ class BiliTest {
 
         // Batch limit rejects entire paste when deduplicated added > remaining room
         val first9 = (1..9).joinToString(" ") { "BV100000000$it" }
-        assertTrue(store.addFromText(first9, this).accepted)
+        assertTrue(store.addFromText(first9).accepted)
         assertEquals(9, store.state.value.draftItems.size)
-        val over = store.addFromText("BV1000000001 BV1AAAAAAAAA BV1BBBBBBBBB", this)
+        val over = store.addFromText("BV1000000001 BV1AAAAAAAAA BV1BBBBBBBBB")
         assertFalse(over.accepted)
         assertEquals(9, store.state.value.draftItems.size)
         // 1 duplicate + 1 new fits exactly into remaining slot (1)
-        val exactFit = store.addFromText("BV1000000001 BV1AAAAAAAAA", this)
+        val exactFit = store.addFromText("BV1000000001 BV1AAAAAAAAA")
         assertTrue(exactFit.accepted)
         assertEquals(10, store.state.value.draftItems.size)
 
         // Reset draft and test async 202 submit + missing grace window
         store.state.value.draftItems.toList().forEach { store.removeDraftItem(it) }
-        store.addFromText("BV1TestDemo1", this)
+        store.addFromText("BV1TestDemo1")
         api.nextSubmit = Result.success(
             BiliSubmitOutcome(
                 accepted = true,
@@ -209,7 +211,7 @@ class BiliTest {
                 p = 1,
             ),
         )
-        val submitFb = store.submitDraft(this)
+        val submitFb = store.submitDraft()
         assertTrue(submitFb.ok)
         assertNull(submitFb.openDetail)
         assertEquals(BiliTaskState.RUNNING, store.state.value.tasks.first().state)
@@ -239,7 +241,7 @@ class BiliTest {
         val secretStore = EncryptingSecretStore(FakeCrypto(), FakeBackend())
         val storage = FakeLocalStorage()
         val api = FakeBiliApi()
-        val store = BiliStore(secretStore, api, storage, nowMs = { 5000L })
+        val store = BiliStore(secretStore, api, storage, nowMs = { 5000L }, backgroundScope = backgroundScope)
         store.saveConfig("https://bili.example.com", "tok", "")
 
         val cached = BiliSummaryResult(
@@ -259,8 +261,8 @@ class BiliTest {
                 p = cached.p,
             ),
         )
-        store.addFromText("BV1TestDemo1", this)
-        val fb = store.submitDraft(this)
+        store.addFromText("BV1TestDemo1")
+        val fb = store.submitDraft()
         assertEquals("BV1TestDemo1" to 1, fb.openDetail)
 
         // Re-opening hits local cache with 0 stream calls
@@ -270,15 +272,55 @@ class BiliTest {
         assertEquals(0, api.streamCalls)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun shortLinkResolutionReplacesChipAndDoesNotPoisonCacheOnFailure() = runTest {
+        val secretStore = EncryptingSecretStore(FakeCrypto(), FakeBackend())
+        val storage = FakeLocalStorage()
+        val api = FakeBiliApi()
+        val store = BiliStore(secretStore, api, storage, nowMs = { 10_000L }, backgroundScope = backgroundScope)
+        store.saveConfig("https://bili.example.com", "tok", "")
+
+        // 1. Successful share short link replaces chip in-place
+        api.nextShort = Result.success(BiliRef("BV1TestDemo1", 1))
+        assertTrue(store.addFromText("【测试视频】 https://b23.tv/demo123").accepted)
+        advanceUntilIdle()
+        assertEquals(listOf("BV1TestDemo1"), store.state.value.draftItems)
+        store.removeDraftItem("BV1TestDemo1")
+
+        // 2. Temporary short link failure retains token and sets note; retry via submit succeeds
+        api.nextShort = Result.failure(IllegalStateException("短链打开超时"))
+        assertTrue(store.addFromText("【失败测试】 https://b23.tv/fail123").accepted)
+        advanceUntilIdle()
+        assertEquals(listOf("https://b23.tv/fail123"), store.state.value.draftItems)
+        assertNotNull(store.state.value.draftNote)
+
+        api.nextShort = Result.success(BiliRef("BV1RetryOk123", 2))
+        api.nextSubmit = Result.success(
+            BiliSubmitOutcome(
+                accepted = true,
+                running = true,
+                stage = "已受理",
+                bv = "BV1RetryOk123",
+                p = 2,
+            ),
+        )
+        val submitFb = store.submitDraft()
+        assertTrue(submitFb.ok)
+        assertTrue(store.state.value.draftItems.isEmpty())
+        assertEquals("BV1RetryOk123", store.state.value.tasks.first().bv)
+        assertEquals(2, store.state.value.tasks.first().p)
+    }
+
     // ---------- Fakes ----------
 
     private class FakeBiliApi : BiliApi {
+        var nextShort: Result<BiliRef> = Result.success(BiliRef("BV1TestDemo1", 1))
         var nextSubmit: Result<BiliSubmitOutcome> = Result.failure(IllegalStateException("unset"))
         var nextStatus: Result<List<BiliStatusItem>> = Result.success(emptyList())
         var streamCalls = 0
 
-        override suspend fun resolveShortUrl(shortUrl: String): Result<BiliRef> =
-            Result.success(BiliRef("BV1TestDemo1", 1))
+        override suspend fun resolveShortUrl(shortUrl: String): Result<BiliRef> = nextShort
 
         override suspend fun submitAsync(
             config: BiliConfig,
