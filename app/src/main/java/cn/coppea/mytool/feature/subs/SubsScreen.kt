@@ -447,7 +447,6 @@ private fun SubsDetailBody(
     val isIncome = SubsDirection.fromWire(item.direction) == SubsDirection.INCOME
     val dirLabel = SubsDirection.fromWire(item.direction).label
     val status = SubsCalculator.statusOf(item)
-    val hint = SubsCalculator.dateHint(item.nextAt)
     val amort = SubsCalculator.amortDays(item)
     val nextPriceVal = item.nextPrice
     val hasNextPrice = !item.once && item.rateUntil.isNotBlank() && nextPriceVal != null
@@ -592,13 +591,7 @@ private fun SubsDetailBody(
             MochiListRow(
                 title = if (item.once) "到期日期" else "下次日期",
                 leading = { MochiLucideIcon("calendar", size = 18.dp, tint = dateIconColor) },
-                trailing = {
-                    DetailValueText(
-                        text = item.nextAt,
-                        color = dateValueColor,
-                        subtitle = hint.ifBlank { null },
-                    )
-                },
+                trailing = { DetailValueText(item.nextAt, color = dateValueColor) },
             )
             if (!item.once) {
                 MochiListRow(
