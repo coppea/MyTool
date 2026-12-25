@@ -388,6 +388,9 @@ object SubsCalculator {
         }
 
         val icon = item.icon.trim().lowercase(Locale.ROOT)
+        if (icon.isNotEmpty() && !SubsIcons.ICON_RE.matches(icon)) {
+            return Result.failure(IllegalArgumentException("图标标识格式不合法"))
+        }
         return Result.success(
             item.copy(
                 id = id,

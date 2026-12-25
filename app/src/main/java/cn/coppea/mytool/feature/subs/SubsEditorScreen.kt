@@ -1,6 +1,16 @@
 package cn.coppea.mytool.feature.subs
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -10,9 +20,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.collections.immutable.persistentListOf
@@ -30,14 +45,17 @@ import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.rememberMochiSheetState
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
+import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListPickerRow
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.list.mochiListDivider
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.picker.MochiColorWell
-import ui.feice.mochi.picker.MochiDate
 import ui.feice.mochi.picker.MochiDateField
+import ui.feice.mochi.shape.MochiCapsule
 import ui.feice.mochi.theme.MochiTheme
 import java.time.LocalDate
 import java.util.Locale
@@ -92,7 +110,15 @@ fun SubsEditorScreen(
     }
     var startDate by remember(existing?.id) { mutableStateOf(SubsCalculator.toMochiDate(defaultStart)) }
 
-    var avatarText by remember(existing?.id) { mutableStateOf(existing?.avatar.orEmpty()) }
+    var selectedIcon by remember(existing?.id) {
+        mutableStateOf(
+            existing?.icon.orEmpty()
+                .trim()
+                .lowercase(Locale.ROOT)
+                .takeIf { it in SubsIcons.VALID_KEYS }
+                .orEmpty(),
+        )
+    }
     var customColorHex by remember(existing?.id) { mutableStateOf(existing?.color.orEmpty()) }
     var note by remember(existing?.id) { mutableStateOf(existing?.note.orEmpty()) }
 
@@ -116,6 +142,11 @@ fun SubsEditorScreen(
             parseHexColor(customColorHex)
         } else {
             parseHexColor(SubsCalculator.PALETTE[0])
+        }
+    }
+    val previewIconName = remember(selectedIcon, name, kindIdx) {
+        selectedIcon.ifBlank {
+            SubsIcons.inferFromName(name) ?: SubsIcons.defaultForKind(SubsKind.entries[kindIdx].wire)
         }
     }
 
@@ -154,13 +185,19 @@ fun SubsEditorScreen(
             startAt = if (once && hasStartDate) startYmd else "",
             nextAt = nextYmd,
             note = note,
-            avatar = avatarText,
+            avatar = existing?.avatar.orEmpty(),
             color = customColorHex,
             rateFrom = existing?.rateFrom.orEmpty(),
             rateUntil = if (!once && hasRateChange) rateUntilYmd else "",
             nextPrice = parsedNextPrice,
             autoRenew = if (once) false else autoRenew,
-            icon = existing?.icon.orEmpty(),
+            icon = selectedIcon.ifBlank {
+                existing?.icon.orEmpty()
+                    .trim()
+                    .lowercase(Locale.ROOT)
+                    .takeIf { it !in SubsIcons.VALID_KEYS && SubsIcons.ICON_RE.matches(it) }
+                    .orEmpty()
+            },
             createdAt = existing?.createdAt ?: System.currentTimeMillis(),
         )
 
@@ -375,11 +412,51 @@ fun SubsEditorScreen(
                     )
                 },
             )
-            MochiListTextFieldRow(
-                label = "图标文字",
-                value = avatarText,
-                onValueChange = { avatarText = it },
-                placeholder = "留空取名称前 2 字，/ 分两行",
+            MochiListRow(
+                title = "图标",
+                subtitle = if (selectedIcon.isBlank()) {
+                    "自动匹配 · ${SubsIcons.labelFor(previewIconName) ?: "默认"}"
+                } else {
+                    "已选 · ${SubsIcons.labelFor(selectedIcon) ?: selectedIcon}"
+                },
+                leadingStyle = MochiListLeadingStyle.Tile,
+                leadingSize = 36.dp,
+                leading = {
+                    SubsIconTile(
+                        iconName = previewIconName,
+                        accent = effectiveColor,
+                        size = 36.dp,
+                        iconSize = 18.dp,
+                    )
+                },
+                trailing = if (selectedIcon.isNotBlank()) {
+                    {
+                        val cs = MochiTheme.colorScheme
+                        Box(
+                            modifier = Modifier
+                                .clip(MochiCapsule)
+                                .background(cs.surfaceVariant.copy(alpha = if (cs.isDark) 0.55f else 0.75f))
+                                .clickable { selectedIcon = "" }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = "自动",
+                                style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+            )
+            SubsIconPickerGrid(
+                selectedIcon = selectedIcon,
+                autoIcon = previewIconName,
+                accent = effectiveColor,
+                onSelect = { key ->
+                    selectedIcon = if (selectedIcon == key) "" else key
+                },
             )
             MochiListTextFieldRow(
                 label = "备注",
@@ -428,6 +505,71 @@ fun SubsEditorScreen(
             },
         ),
     )
+}
+
+@Composable
+private fun SubsIconPickerGrid(
+    selectedIcon: String,
+    autoIcon: String,
+    accent: Color,
+    onSelect: (String) -> Unit,
+) {
+    val cs = MochiTheme.colorScheme
+    val tileShape = RoundedCornerShape(12.dp)
+    val rows = remember { SubsIcons.CHOICES.chunked(6) }
+
+    Column(
+        modifier = Modifier
+            .mochiListDivider(16.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        rows.forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                rowItems.forEach { choice ->
+                    val isExplicit = choice.key == selectedIcon
+                    val isAutoActive = selectedIcon.isBlank() && choice.key == autoIcon
+                    val isActive = isExplicit || isAutoActive
+                    val bg = if (isActive) {
+                        accent.copy(alpha = if (cs.isDark) 0.24f else 0.14f)
+                    } else {
+                        cs.surfaceVariant.copy(alpha = if (cs.isDark) 0.35f else 0.45f)
+                    }
+                    val borderColor = when {
+                        isExplicit -> accent
+                        isAutoActive -> accent.copy(alpha = 0.45f)
+                        else -> Color.Transparent
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(tileShape)
+                            .background(bg)
+                            .border(
+                                width = if (isActive) 1.5.dp else 0.dp,
+                                color = borderColor,
+                                shape = tileShape,
+                            )
+                            .clickable { onSelect(choice.key) }
+                            .semantics { contentDescription = choice.label },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MochiLucideIcon(
+                            name = choice.key,
+                            size = 20.dp,
+                            tint = if (isActive) accent else cs.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 private fun formatEditablePrice(price: Double): String {

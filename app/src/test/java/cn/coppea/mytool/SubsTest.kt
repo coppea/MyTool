@@ -182,4 +182,41 @@ class SubsTest {
         assertTrue(conflict.isFailure)
         assertEquals(2, store.state.value.items.size)
     }
+
+    @Test
+    fun iconResolutionAndValidationFollowContract() {
+        val keys = SubsIcons.CHOICES.map { it.key }
+        assertEquals(keys.size, keys.toSet().size)
+        assertTrue(keys.all { SubsIcons.ICON_RE.matches(it) })
+
+        // Keyword inference
+        assertEquals("server", SubsIcons.inferFromName("腾讯云轻量"))
+        assertEquals("globe", SubsIcons.inferFromName("example.com 域名"))
+        assertEquals("tv", SubsIcons.inferFromName("B站大会员"))
+        assertEquals("sparkles", SubsIcons.inferFromName("Claude Pro"))
+        assertEquals("shield-check", SubsIcons.inferFromName("百万医疗险"))
+        assertEquals("music", SubsIcons.inferFromName("Apple Music"))
+
+        // Kind fallback
+        assertEquals("crown", SubsIcons.defaultForKind(SubsKind.MEMBER.wire))
+        assertEquals("server", SubsIcons.defaultForKind(SubsKind.INFRA.wire))
+        assertEquals("globe", SubsIcons.defaultForKind(SubsKind.DOMAIN.wire))
+        assertEquals("shield-check", SubsIcons.defaultForKind(SubsKind.INSURANCE.wire))
+        assertEquals("layers", SubsIcons.defaultForKind(SubsKind.OTHER.wire))
+
+        // Explicit valid icon overrides inference; unknown legacy key falls back safely
+        val explicit = SubsItem(id = "i1", name = "B站大会员", kind = "member", nextAt = "2027-01-01", icon = "crown")
+        assertEquals("crown", SubsIcons.resolveIconName(explicit))
+
+        val legacyUnknown = explicit.copy(icon = "legacy-brand-xyz")
+        assertEquals("tv", SubsIcons.resolveIconName(legacyUnknown))
+
+        // Validation in normalizeForSave
+        val validSaved = SubsCalculator.normalizeForSave(explicit.copy(icon = "shield-check"))
+        assertTrue(validSaved.isSuccess)
+        assertEquals("shield-check", validSaved.getOrThrow().icon)
+
+        val invalidSaved = SubsCalculator.normalizeForSave(explicit.copy(icon = "BAD_ICON!"))
+        assertTrue(invalidSaved.isFailure)
+    }
 }
