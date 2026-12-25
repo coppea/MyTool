@@ -9,7 +9,7 @@
 - **凭据强隔离、绝不降级明文**：基于原生 Android Keystore (`AES/GCM/NoPadding`) 按 `featureId` 隔离命名空间；Keystore 不可用时抛 `SecureStorageUnavailable`，密文损坏抛 `StoreCorrupt`，多字段写入走 `writeAtomic` 回滚。
 - **仓库零硬编码密钥/域名**：`LeakGuardTest` 在每次 CI 单测中扫描 `src/main`，禁止内置私有域名或 Token 前缀。
 - **禁用系统备份 & 零安装权限**：`allowBackup="false"` 与空备份提取规则；应用内更新仅委托系统 `DownloadManager` 下载至公共 `DIRECTORY_DOWNLOADS`，不申请 `REQUEST_INSTALL_PACKAGES` / `WRITE_EXTERNAL_STORAGE` / `FileProvider`。
-- **默认开启 R8 代码与资源裁剪**：Release 构建默认 `-PreleaseMinify=true`（使用 `proguard-android.txt` + `-dontobfuscate` 保留瘦身效果并加快构建、保留可读堆栈），需要调试未裁剪包时可在 Actions 手动触发并关闭 `minify`。
+- **默认开启 R8 代码与资源裁剪**：Release 构建默认 `-PreleaseMinify=true`（使用 `proguard-android-optimize.txt` 搭配 `-dontoptimize` + `-dontobfuscate`，保留瘦身效果并加快构建、保留可读堆栈），需要调试未裁剪包时可在 Actions 手动触发并关闭 `minify`。
 
 ## 签名 Secrets 配置（生成 Release APK 前必需）
 

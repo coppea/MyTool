@@ -11,7 +11,7 @@ val versionCodeEnv = providers.environmentVariable("MYTOOL_VERSION_CODE").orNull
 val versionNameEnv = providers.environmentVariable("MYTOOL_VERSION_NAME").orNull?.takeIf { it.isNotBlank() } ?: "1.00"
 val versionTagEnv = providers.environmentVariable("MYTOOL_VERSION_TAG").orNull?.takeIf { it.isNotBlank() } ?: "V1.00"
 
-// R8 code and resource shrinking (proguard-android.txt + -dontobfuscate) are enabled by default for slim Release APKs.
+// R8 code and resource shrinking (-dontoptimize + -dontobfuscate) are enabled by default for slim Release APKs.
 // Pass -PreleaseMinify=false (or toggle workflow_dispatch minify=false) for unshrunk builds.
 val enableReleaseMinify = providers.gradleProperty("releaseMinify").orElse("true").get().toBoolean()
 
@@ -60,7 +60,7 @@ android {
             isMinifyEnabled = enableReleaseMinify
             isShrinkResources = enableReleaseMinify
             proguardFiles(
-                getDefaultProguardFile("proguard-android.txt"),
+                getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
             signingConfig = if (hasReleaseSigning) {
