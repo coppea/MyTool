@@ -203,7 +203,7 @@ object UpdateLogic {
         url.trim().startsWith(UPDATE_ALLOWED_ASSET_PREFIX)
 
     fun safeApkFileName(tag: String): String {
-        val clean = tag.trim().replace(SAFE_TAG_RE, "")
+        val clean = tag.trim().replace(SAFE_TAG_RE, "").replace("..", "")
         val base = if (clean.isNotEmpty()) "mytool-$clean.apk" else UPDATE_APK_ASSET_NAME
         require(!base.contains("/") && !base.contains("\\") && !base.contains("..") && base.endsWith(".apk")) {
             "非法安装包文件名：$base"
