@@ -6,11 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,9 +33,10 @@ import cn.coppea.mytool.core.ui.MochiPalette
 import cn.coppea.mytool.core.ui.MochiPill
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
+import ui.feice.mochi.basic.MochiBarGroup
+import ui.feice.mochi.basic.MochiBarGroupItem
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
-import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiChip
 import ui.feice.mochi.basic.MochiChipGroup
@@ -46,14 +44,12 @@ import ui.feice.mochi.basic.MochiDialog
 import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiEmptyState
-import ui.feice.mochi.basic.MochiFloatingActionButton
 import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSegmentedDefaults
 import ui.feice.mochi.basic.MochiSheet
 import ui.feice.mochi.basic.MochiSheetContent
 import ui.feice.mochi.basic.MochiSheetHeader
 import ui.feice.mochi.basic.MochiToastState
-import ui.feice.mochi.basic.MochiToolbarScaffold
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.mochiSheetBackdrop
 import ui.feice.mochi.basic.rememberMochiSheetState
@@ -111,27 +107,30 @@ fun SubsScreen(
             .fillMaxSize()
             .mochiSheetBackdrop(detailSheet),
     ) {
-        MochiToolbarScaffold(
-            toolbar = {
+        MochiCompactTitleScaffold(
+            title = "订阅管理",
+            navigationIcon = { MochiBackButton(history = backTitle) },
+            actions = {
                 if (state.config.isReady) {
-                    MochiFloatingActionButton(
-                        onClick = onAdd,
-                        colors = MochiButtonDefaults.barColors(),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .navigationBarsPadding()
-                            .padding(16.dp)
-                            .semantics { contentDescription = "新建订阅" },
-                    ) {
-                        MochiLucideIcon("plus", size = MochiButtonDefaults.IconGlyphFloating)
+                    MochiBarGroup(navId = "subs.actions") {
+                        MochiBarGroupItem(
+                            onClick = onAdd,
+                            navId = "subs.add",
+                            contentKey = "plus",
+                            modifier = Modifier.semantics { contentDescription = "新建订阅" },
+                        ) {
+                            MochiLucideIcon("plus", size = 20.dp)
+                        }
+                        MochiBarGroupItem(
+                            onClick = onOpenSettings,
+                            navId = "feature.settings",
+                            contentKey = "settings",
+                            modifier = Modifier.semantics { contentDescription = "设置" },
+                        ) {
+                            MochiLucideIcon("settings", size = 20.dp)
+                        }
                     }
-                }
-            },
-        ) {
-            MochiCompactTitleScaffold(
-                title = "订阅管理",
-                navigationIcon = { MochiBackButton(history = backTitle) },
-                actions = {
+                } else {
                     MochiBarIconButton(
                         onClick = onOpenSettings,
                         modifier = Modifier.semantics { contentDescription = "设置" },
@@ -140,7 +139,8 @@ fun SubsScreen(
                     ) {
                         MochiLucideIcon("settings")
                     }
-                },
+                }
+            },
             onRefresh = if (state.config.isReady) {
                 { store.refresh() }
             } else {
@@ -225,7 +225,7 @@ fun SubsScreen(
                     filteredItems.isEmpty() -> {
                         MochiListRow(
                             title = if (selectedKindWire.isBlank()) "暂无订阅" else "该分类下暂无订阅",
-                            subtitle = "点击右下角 + 添加第一条记录",
+                            subtitle = "点击右上角 + 添加第一条记录",
                         )
                     }
 
@@ -292,9 +292,6 @@ fun SubsScreen(
                         }
                     }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(72.dp))
             }
         }
 

@@ -5,11 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -39,15 +36,15 @@ import cn.coppea.mytool.core.ui.MochiPill
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
+import ui.feice.mochi.basic.MochiBarGroup
+import ui.feice.mochi.basic.MochiBarGroupItem
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
-import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiDialog
 import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiEmptyState
-import ui.feice.mochi.basic.MochiFloatingActionButton
 import ui.feice.mochi.basic.MochiIconButton
 import ui.feice.mochi.basic.MochiListTextFieldRow
 import ui.feice.mochi.basic.MochiSearchBar
@@ -58,7 +55,6 @@ import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.MochiTextFieldDefaults
 import ui.feice.mochi.basic.MochiToastState
-import ui.feice.mochi.basic.MochiToolbarScaffold
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.mochiSheetBackdrop
 import ui.feice.mochi.basic.rememberMochiSheetState
@@ -127,31 +123,34 @@ fun MailScreen(
                 .mochiSheetBackdrop(createSheet)
                 .mochiSheetBackdrop(detailSheet),
         ) {
-            MochiToolbarScaffold(
-                toolbar = {
+            MochiCompactTitleScaffold(
+                title = "邮件追踪",
+                navigationIcon = { MochiBackButton(history = backTitle) },
+                actions = {
                     if (state.config.isReady) {
-                        MochiFloatingActionButton(
-                            onClick = {
-                                formError = null
-                                createdResult = null
-                                createSheet.show()
-                            },
-                            colors = MochiButtonDefaults.barColors(),
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .navigationBarsPadding()
-                                .padding(16.dp)
-                                .semantics { contentDescription = "新建追踪" },
-                        ) {
-                            MochiLucideIcon("plus", size = MochiButtonDefaults.IconGlyphFloating)
+                        MochiBarGroup(navId = "mail.actions") {
+                            MochiBarGroupItem(
+                                onClick = {
+                                    formError = null
+                                    createdResult = null
+                                    createSheet.show()
+                                },
+                                navId = "mail.add",
+                                contentKey = "plus",
+                                modifier = Modifier.semantics { contentDescription = "新建追踪" },
+                            ) {
+                                MochiLucideIcon("plus", size = 20.dp)
+                            }
+                            MochiBarGroupItem(
+                                onClick = onOpenSettings,
+                                navId = "feature.settings",
+                                contentKey = "settings",
+                                modifier = Modifier.semantics { contentDescription = "设置" },
+                            ) {
+                                MochiLucideIcon("settings", size = 20.dp)
+                            }
                         }
-                    }
-                },
-            ) {
-                MochiCompactTitleScaffold(
-                    title = "邮件追踪",
-                    navigationIcon = { MochiBackButton(history = backTitle) },
-                    actions = {
+                    } else {
                         MochiBarIconButton(
                             onClick = onOpenSettings,
                             modifier = Modifier.semantics { contentDescription = "设置" },
@@ -160,7 +159,8 @@ fun MailScreen(
                         ) {
                             MochiLucideIcon("settings")
                         }
-                    },
+                    }
+                },
                 searchBar = if (state.config.isReady && state.items.isNotEmpty()) {
                     {
                         MochiSearchBar(
@@ -227,7 +227,7 @@ fun MailScreen(
                         filteredItems.isEmpty() -> {
                             MochiListRow(
                                 title = if (query.isNotBlank()) "没有匹配的记录" else "暂无追踪记录",
-                                subtitle = if (query.isNotBlank()) "换个关键词试试" else "点击右下角 + 生成第一条追踪像素",
+                                subtitle = if (query.isNotBlank()) "换个关键词试试" else "点击右上角 + 生成第一条追踪像素",
                             )
                         }
 
@@ -273,9 +273,6 @@ fun MailScreen(
                             }
                         }
                     }
-                }
-
-                Spacer(modifier = Modifier.height(72.dp))
                 }
             }
         }

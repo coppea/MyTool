@@ -4,11 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -20,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -33,15 +29,15 @@ import cn.coppea.mytool.core.ui.MochiPill
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
+import ui.feice.mochi.basic.MochiBarGroup
+import ui.feice.mochi.basic.MochiBarGroupItem
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
-import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiDialog
 import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiEmptyState
-import ui.feice.mochi.basic.MochiFloatingActionButton
 import ui.feice.mochi.basic.MochiIconButton
 import ui.feice.mochi.basic.MochiListTextFieldRow
 import ui.feice.mochi.basic.MochiSearchBar
@@ -51,7 +47,6 @@ import ui.feice.mochi.basic.MochiSheetHeader
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.MochiTextFieldDefaults
 import ui.feice.mochi.basic.MochiToastState
-import ui.feice.mochi.basic.MochiToolbarScaffold
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.mochiSheetBackdrop
 import ui.feice.mochi.basic.rememberMochiSheetState
@@ -109,30 +104,33 @@ fun SurlScreen(
             .fillMaxSize()
             .mochiSheetBackdrop(createSheet),
     ) {
-        MochiToolbarScaffold(
-            toolbar = {
+        MochiCompactTitleScaffold(
+            title = "短链",
+            navigationIcon = { MochiBackButton(history = backTitle) },
+            actions = {
                 if (state.config.isReady) {
-                    MochiFloatingActionButton(
-                        onClick = {
-                            formError = null
-                            createSheet.show()
-                        },
-                        colors = MochiButtonDefaults.barColors(),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .navigationBarsPadding()
-                            .padding(16.dp)
-                            .semantics { contentDescription = "新建短链" },
-                    ) {
-                        MochiLucideIcon("plus", size = MochiButtonDefaults.IconGlyphFloating)
+                    MochiBarGroup(navId = "surl.actions") {
+                        MochiBarGroupItem(
+                            onClick = {
+                                formError = null
+                                createSheet.show()
+                            },
+                            navId = "surl.add",
+                            contentKey = "plus",
+                            modifier = Modifier.semantics { contentDescription = "新建短链" },
+                        ) {
+                            MochiLucideIcon("plus", size = 20.dp)
+                        }
+                        MochiBarGroupItem(
+                            onClick = onOpenSettings,
+                            navId = "feature.settings",
+                            contentKey = "settings",
+                            modifier = Modifier.semantics { contentDescription = "设置" },
+                        ) {
+                            MochiLucideIcon("settings", size = 20.dp)
+                        }
                     }
-                }
-            },
-        ) {
-            MochiCompactTitleScaffold(
-                title = "短链",
-                navigationIcon = { MochiBackButton(history = backTitle) },
-                actions = {
+                } else {
                     MochiBarIconButton(
                         onClick = onOpenSettings,
                         modifier = Modifier.semantics { contentDescription = "设置" },
@@ -141,7 +139,8 @@ fun SurlScreen(
                     ) {
                         MochiLucideIcon("settings")
                     }
-                },
+                }
+            },
             searchBar = if (state.config.isReady && state.items.isNotEmpty()) {
                 {
                     MochiSearchBar(
@@ -198,7 +197,7 @@ fun SurlScreen(
                     filteredItems.isEmpty() -> {
                         MochiListRow(
                             title = if (query.isNotBlank()) "没有匹配的短链" else "暂无短链记录",
-                            subtitle = if (query.isNotBlank()) "换个关键词试试" else "点击右下角 + 生成第一条短链",
+                            subtitle = if (query.isNotBlank()) "换个关键词试试" else "点击右上角 + 生成第一条短链",
                         )
                     }
 
@@ -243,9 +242,6 @@ fun SurlScreen(
                         }
                     }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(72.dp))
             }
         }
 
