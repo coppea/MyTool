@@ -248,8 +248,8 @@ class GistTest {
                 id = gistId,
                 description = "mihomo",
                 files = listOf(
-                    GistFile("mihomo.yaml", sampleMihomoConfig, truncated = false, rawUrl = "", size = 400L),
                     GistFile("huge.log", "partial", truncated = true, rawUrl = "", size = (GIST_MAX_FILE_BYTES + 10).toLong()),
+                    GistFile("mihomo.yaml", sampleMihomoConfig, truncated = false, rawUrl = "", size = 400L),
                 ),
                 version = "v1",
                 updatedAt = "2026-12-25T09:00:00Z",
