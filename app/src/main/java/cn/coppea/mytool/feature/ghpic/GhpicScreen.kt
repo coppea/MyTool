@@ -40,8 +40,6 @@ import coil.compose.AsyncImage
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
-import ui.feice.mochi.basic.MochiBarGroup
-import ui.feice.mochi.basic.MochiBarGroupItem
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiDialog
@@ -159,34 +157,13 @@ fun GhpicScreen(
                 title = "图传",
                 navigationIcon = { MochiBackButton(history = backTitle) },
                 actions = {
-                    if (state.config.isReady) {
-                        MochiBarGroup(navId = "ghpic.actions") {
-                            MochiBarGroupItem(
-                                onClick = { scope.launch { performSync() } },
-                                navId = "ghpic.sync",
-                                contentKey = "refresh-cw",
-                                modifier = Modifier.semantics { contentDescription = "从仓库同步" },
-                            ) {
-                                MochiLucideIcon("refresh-cw", size = 20.dp)
-                            }
-                            MochiBarGroupItem(
-                                onClick = onOpenSettings,
-                                navId = "feature.settings",
-                                contentKey = "settings",
-                                modifier = Modifier.semantics { contentDescription = "设置" },
-                            ) {
-                                MochiLucideIcon("settings", size = 20.dp)
-                            }
-                        }
-                    } else {
-                        MochiBarIconButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier.semantics { contentDescription = "设置" },
-                            navId = "feature.settings",
-                            contentKey = "settings",
-                        ) {
-                            MochiLucideIcon("settings")
-                        }
+                    MochiBarIconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.semantics { contentDescription = "设置" },
+                        navId = "feature.settings",
+                        contentKey = "settings",
+                    ) {
+                        MochiLucideIcon("settings")
                     }
                 },
                 onRefresh = if (state.config.isReady) {

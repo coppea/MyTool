@@ -29,8 +29,6 @@ import cn.coppea.mytool.core.ui.MochiPalette
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
-import ui.feice.mochi.basic.MochiBarGroup
-import ui.feice.mochi.basic.MochiBarGroupItem
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
@@ -110,35 +108,13 @@ fun BiliScreen(
         title = "B 站总结",
         navigationIcon = { MochiBackButton(history = backTitle) },
         actions = {
-            if (state.config.isReady) {
-                MochiBarGroup(navId = "bili.actions") {
-                    MochiBarGroupItem(
-                        onClick = { scope.launch { performRefresh() } },
-                        enabled = !state.checking && state.tasks.isNotEmpty(),
-                        navId = "bili.refresh",
-                        contentKey = "refresh-cw",
-                        modifier = Modifier.semantics { contentDescription = "刷新状态" },
-                    ) {
-                        MochiLucideIcon("refresh-cw", size = 20.dp)
-                    }
-                    MochiBarGroupItem(
-                        onClick = onOpenSettings,
-                        navId = "feature.settings",
-                        contentKey = "settings",
-                        modifier = Modifier.semantics { contentDescription = "设置" },
-                    ) {
-                        MochiLucideIcon("settings", size = 20.dp)
-                    }
-                }
-            } else {
-                MochiBarIconButton(
-                    onClick = onOpenSettings,
-                    navId = "feature.settings",
-                    contentKey = "settings",
-                    modifier = Modifier.semantics { contentDescription = "设置" },
-                ) {
-                    MochiLucideIcon("settings")
-                }
+            MochiBarIconButton(
+                onClick = onOpenSettings,
+                navId = "feature.settings",
+                contentKey = "settings",
+                modifier = Modifier.semantics { contentDescription = "设置" },
+            ) {
+                MochiLucideIcon("settings")
             }
         },
         onRefresh = if (state.config.isReady && state.tasks.isNotEmpty()) {
