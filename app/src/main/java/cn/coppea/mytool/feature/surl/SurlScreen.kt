@@ -1,8 +1,10 @@
 package cn.coppea.mytool.feature.surl
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
@@ -22,12 +24,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import cn.coppea.mytool.core.ui.ClipboardHelper
-import cn.coppea.mytool.core.ui.MochiIconTile
 import cn.coppea.mytool.core.ui.MochiPalette
 import cn.coppea.mytool.core.ui.MochiPill
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
@@ -41,13 +39,18 @@ import ui.feice.mochi.basic.MochiEmptyState
 import ui.feice.mochi.basic.MochiIconButton
 import ui.feice.mochi.basic.MochiListTextFieldRow
 import ui.feice.mochi.basic.MochiSearchBar
+import ui.feice.mochi.basic.MochiSheet
+import ui.feice.mochi.basic.MochiSheetContent
+import ui.feice.mochi.basic.MochiSheetHeader
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.MochiTextFieldDefaults
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
+import ui.feice.mochi.basic.mochiSheetBackdrop
+import ui.feice.mochi.basic.rememberMochiSheetState
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
-import ui.feice.mochi.list.MochiListLeadingStyle
+import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.list.MochiSwipeAction
@@ -66,11 +69,11 @@ fun SurlScreen(
 ) {
     val state by store.state.collectAsState()
     val scope = rememberCoroutineScope()
+    val createSheet = rememberMochiSheetState()
 
     var urlInput by rememberSaveable { mutableStateOf("") }
     var slugInput by rememberSaveable { mutableStateOf("") }
     var noteInput by rememberSaveable { mutableStateOf("") }
-    var showOptions by rememberSaveable { mutableStateOf(false) }
     var formError by remember { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<SurlLink?>(null) }
@@ -94,239 +97,247 @@ fun SurlScreen(
         }
     }
 
-    MochiCompactTitleScaffold(
-        title = "短链",
-        navigationIcon = { MochiBackButton(history = backTitle) },
-        actions = {
-            MochiBarIconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.semantics { contentDescription = "设置" },
-                navId = "feature.settings",
-                contentKey = "settings",
-            ) {
-                MochiLucideIcon("settings")
-            }
-        },
-        searchBar = if (state.config.isReady && state.items.isNotEmpty()) {
-            {
-                MochiSearchBar(
-                    query = query,
-                    onQueryChange = { query = it },
-                    placeholder = "搜索短码、链接或备注",
-                )
-            }
-        } else {
-            null
-        },
-        onRefresh = if (state.config.isReady) {
-            { store.refresh() }
-        } else {
-            null
-        },
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .mochiSheetBackdrop(createSheet),
     ) {
-        if (!state.config.isReady) {
-            MochiEmptyState(
-                title = state.configError ?: "尚未配置短链服务",
-                message = "在设置中填写服务地址与 API Token 后即可生成和管理短链。",
-                icon = { MochiLucideIcon("link", size = 34.dp, tint = MochiTheme.colorScheme.primary) },
-                action = {
-                    MochiButton(onClick = onOpenSettings) {
-                        Text("前往设置")
+        MochiCompactTitleScaffold(
+            title = "短链",
+            navigationIcon = { MochiBackButton(history = backTitle) },
+            actions = {
+                if (state.config.isReady) {
+                    MochiBarIconButton(
+                        onClick = {
+                            formError = null
+                            createSheet.show()
+                        },
+                        modifier = Modifier.semantics { contentDescription = "新建短链" },
+                        navId = "surl.add",
+                        contentKey = "plus",
+                    ) {
+                        MochiLucideIcon("plus")
                     }
-                },
-                modifier = Modifier.padding(top = 48.dp),
-            )
-            return@MochiCompactTitleScaffold
-        }
-
-        // Quick Shorten Card
-        MochiListSection {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                MochiTextField(
-                    value = urlInput,
-                    onValueChange = {
-                        urlInput = it
-                        formError = null
-                    },
-                    placeholder = "输入或粘贴 https:// 长链接",
-                    error = formError,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Done,
-                    ),
-                    trailing = {
-                        MochiIconButton(
-                            onClick = {
-                                val pasted = clipboardHelper.readText()?.trim().orEmpty()
-                                if (pasted.isNotEmpty()) {
-                                    urlInput = pasted
-                                    formError = null
-                                } else {
-                                    toast.show("剪贴板为空")
-                                }
-                            },
-                            style = MochiButtonStyle.Tonal,
-                            size = MochiTextFieldDefaults.TrailingButtonSize,
-                            modifier = Modifier.semantics { contentDescription = "粘贴链接" },
-                        ) {
-                            MochiLucideIcon("clipboard", size = 18.dp)
+                }
+                MochiBarIconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.semantics { contentDescription = "设置" },
+                    navId = "feature.settings",
+                    contentKey = "settings",
+                ) {
+                    MochiLucideIcon("settings")
+                }
+            },
+            searchBar = if (state.config.isReady && state.items.isNotEmpty()) {
+                {
+                    MochiSearchBar(
+                        query = query,
+                        onQueryChange = { query = it },
+                        placeholder = "搜索短码、链接或备注",
+                    )
+                }
+            } else {
+                null
+            },
+            onRefresh = if (state.config.isReady) {
+                { store.refresh() }
+            } else {
+                null
+            },
+        ) {
+            if (!state.config.isReady) {
+                MochiEmptyState(
+                    title = state.configError ?: "尚未配置短链服务",
+                    message = "在设置中填写服务地址与 API Token 后即可生成和管理短链。",
+                    icon = { MochiLucideIcon("link", size = 34.dp, tint = MochiTheme.colorScheme.primary) },
+                    action = {
+                        MochiButton(onClick = onOpenSettings) {
+                            Text("前往设置")
                         }
                     },
+                    modifier = Modifier.padding(top = 48.dp),
                 )
+                return@MochiCompactTitleScaffold
+            }
 
-                MochiButton(
-                    onClick = {
-                        if (state.creating) return@MochiButton
-                        scope.launch {
-                            val result = store.create(urlInput, slugInput, noteInput)
-                            result.onSuccess { link ->
-                                val fullShort = state.config.shortUrlOf(link.slug)
-                                if (fullShort.isNotBlank()) {
-                                    clipboardHelper.copy("short_url", fullShort)
-                                }
-                                urlInput = ""
-                                slugInput = ""
-                                noteInput = ""
-                                formError = null
-                                toast.show("已生成并复制", subtitle = fullShort.ifBlank { link.slug })
-                            }.onFailure { err ->
-                                formError = err.message ?: "生成失败"
+            MochiListSection(
+                header = if (state.items.isNotEmpty()) "历史记录（${filteredItems.size}）" else "历史记录",
+                footer = if (filteredItems.isNotEmpty()) "点击条目复制短链，左滑可删除。" else null,
+            ) {
+                when {
+                    state.loading && state.items.isEmpty() -> {
+                        MochiListRow(title = "正在加载短链…", loading = true)
+                    }
+
+                    state.listError != null && state.items.isEmpty() -> {
+                        MochiListRow(
+                            title = "加载失败",
+                            subtitle = state.listError,
+                        )
+                        MochiListButton(
+                            text = "重试",
+                            centered = true,
+                            onClick = { scope.launch { store.refresh() } },
+                        )
+                    }
+
+                    filteredItems.isEmpty() -> {
+                        MochiListRow(
+                            title = if (query.isNotBlank()) "没有匹配的短链" else "暂无短链记录",
+                            subtitle = if (query.isNotBlank()) "换个关键词试试" else "点击右上角 + 生成第一条短链",
+                        )
+                    }
+
+                    else -> {
+                        val cs = MochiTheme.colorScheme
+                        val red = MochiPalette.Red.resolve(cs.isDark)
+                        filteredItems.forEach { link ->
+                            val shortUrl = state.config.shortUrlOf(link.slug)
+                            val deleteAction = MochiSwipeAction(
+                                label = "删除",
+                                color = red,
+                                onClick = { pendingDelete = link },
+                                icon = { tint -> MochiLucideIcon("trash-2", size = 18.dp, tint = tint) },
+                            )
+                            MochiSwipeRow(actions = listOf(deleteAction)) {
+                                MochiListRow(
+                                    title = SurlVisuals.displayTitle(link),
+                                    subtitle = SurlVisuals.compactUrl(link.url),
+                                    trailing = {
+                                        MochiPill(
+                                            text = "/${link.slug}",
+                                            tint = cs.primary,
+                                            maxWidth = 128.dp,
+                                        )
+                                    },
+                                    onClick = {
+                                        if (shortUrl.isNotBlank()) {
+                                            clipboardHelper.copy("short_url", shortUrl)
+                                            toast.show("已复制", subtitle = shortUrl)
+                                        }
+                                    },
+                                )
                             }
                         }
-                    },
-                    enabled = !state.creating && urlInput.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (state.creating) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MochiActivityIndicator(size = 18.dp, color = MochiTheme.colorScheme.onPrimary)
-                            Text("正在生成…")
-                        }
-                    } else {
-                        Text("生成并复制")
-                    }
-                }
-            }
 
-            MochiListRow(
-                title = "自定义短码与备注",
-                value = if (slugInput.isNotBlank() || noteInput.isNotBlank()) "已填写" else "可选",
-                onClick = { showOptions = !showOptions },
-                trailing = {
-                    MochiLucideIcon(
-                        name = if (showOptions) "chevron-up" else "chevron-down",
-                        size = 18.dp,
-                        tint = MochiTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-            )
-
-            if (showOptions) {
-                MochiListTextFieldRow(
-                    label = "短码",
-                    value = slugInput,
-                    onValueChange = {
-                        slugInput = it
-                        formError = null
-                    },
-                    placeholder = "留空自动生成",
-                )
-                MochiListTextFieldRow(
-                    label = "备注",
-                    value = noteInput,
-                    onValueChange = { noteInput = it },
-                    placeholder = "方便日后检索",
-                )
-            }
-        }
-
-        // History Section
-        MochiListSection(
-            header = if (state.items.isNotEmpty()) "历史记录（${filteredItems.size}）" else "历史记录",
-            footer = if (filteredItems.isNotEmpty()) "点击条目复制短链，左滑可删除。" else null,
-        ) {
-            when {
-                state.loading && state.items.isEmpty() -> {
-                    MochiListRow(title = "正在加载短链…", loading = true)
-                }
-
-                state.listError != null && state.items.isEmpty() -> {
-                    MochiListRow(
-                        title = "加载失败",
-                        subtitle = state.listError,
-                    )
-                    MochiListButton(
-                        text = "重试",
-                        centered = true,
-                        onClick = { scope.launch { store.refresh() } },
-                    )
-                }
-
-                filteredItems.isEmpty() -> {
-                    MochiListRow(
-                        title = if (query.isNotBlank()) "没有匹配的短链" else "暂无短链记录",
-                        subtitle = if (query.isNotBlank()) "换个关键词试试" else "生成后的短链会显示在这里",
-                    )
-                }
-
-                else -> {
-                    val isDark = MochiTheme.colorScheme.isDark
-                    val red = MochiPalette.Red.resolve(isDark)
-                    filteredItems.forEach { link ->
-                        val shortUrl = state.config.shortUrlOf(link.slug)
-                        val accent = MochiPalette.accentAt(SurlVisuals.colorIndexFor(link), isDark)
-                        val iconName = SurlVisuals.iconForUrl(link.url)
-                        val dateText = formatShortDate(link.createdAt)
-                        val subtitleText = if (dateText.isNotEmpty()) "$dateText · ${link.url}" else link.url
-                        val deleteAction = MochiSwipeAction(
-                            label = "删除",
-                            color = red,
-                            onClick = { pendingDelete = link },
-                            icon = { tint -> MochiLucideIcon("trash-2", size = 18.dp, tint = tint) },
-                        )
-                        MochiSwipeRow(actions = listOf(deleteAction)) {
-                            MochiListRow(
-                                title = SurlVisuals.displayTitle(link),
-                                subtitle = subtitleText,
-                                leadingStyle = MochiListLeadingStyle.Tile,
-                                leadingSize = 38.dp,
-                                leading = {
-                                    MochiIconTile(
-                                        iconName = iconName,
-                                        tint = accent,
-                                        fallbackIconName = "link-2",
-                                        size = 38.dp,
-                                        iconSize = 19.dp,
-                                    )
-                                },
-                                trailing = {
-                                    MochiPill(
-                                        text = "/${link.slug}",
-                                        tint = accent,
-                                        maxWidth = 128.dp,
-                                    )
-                                },
-                                onClick = {
-                                    if (shortUrl.isNotBlank()) {
-                                        clipboardHelper.copy("short_url", shortUrl)
-                                        toast.show("已复制", subtitle = shortUrl)
-                                    }
-                                },
+                        if (state.nextCursor != null && query.isBlank()) {
+                            MochiListButton(
+                                text = if (state.loadingMore) "正在加载更多…" else "加载更多",
+                                centered = true,
+                                onClick = { scope.launch { store.loadMore() } },
                             )
                         }
                     }
+                }
+            }
+        }
 
-                    if (state.nextCursor != null && query.isBlank()) {
-                        MochiListButton(
-                            text = if (state.loadingMore) "正在加载更多…" else "加载更多",
-                            centered = true,
-                            onClick = { scope.launch { store.loadMore() } },
+        MochiSheet(state = createSheet) {
+            val cs = MochiTheme.colorScheme
+            val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
+            val sheetListColors = MochiListDefaults.colors(container = cardBg)
+
+            MochiSheetHeader(
+                title = "新建短链",
+                actions = {
+                    MochiBarIconButton(
+                        onClick = { createSheet.hide() },
+                        modifier = Modifier.semantics { contentDescription = "关闭" },
+                    ) {
+                        MochiLucideIcon("x")
+                    }
+                },
+            )
+            MochiSheetContent {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.padding(bottom = 16.dp),
+                ) {
+                    MochiTextField(
+                        value = urlInput,
+                        onValueChange = {
+                            urlInput = it
+                            formError = null
+                        },
+                        placeholder = "输入或粘贴 https:// 长链接",
+                        error = formError,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done,
+                        ),
+                        trailing = {
+                            MochiIconButton(
+                                onClick = {
+                                    val pasted = clipboardHelper.readText()?.trim().orEmpty()
+                                    if (pasted.isNotEmpty()) {
+                                        urlInput = pasted
+                                        formError = null
+                                    } else {
+                                        toast.show("剪贴板为空")
+                                    }
+                                },
+                                style = MochiButtonStyle.Tonal,
+                                size = MochiTextFieldDefaults.TrailingButtonSize,
+                                modifier = Modifier.semantics { contentDescription = "粘贴链接" },
+                            ) {
+                                MochiLucideIcon("clipboard", size = 18.dp)
+                            }
+                        },
+                    )
+
+                    MochiListSection(
+                        header = "可选信息",
+                        colors = sheetListColors,
+                    ) {
+                        MochiListTextFieldRow(
+                            label = "短码",
+                            value = slugInput,
+                            onValueChange = {
+                                slugInput = it
+                                formError = null
+                            },
+                            placeholder = "留空自动生成",
                         )
+                        MochiListTextFieldRow(
+                            label = "备注",
+                            value = noteInput,
+                            onValueChange = { noteInput = it },
+                            placeholder = "方便日后检索",
+                        )
+                    }
+
+                    MochiButton(
+                        onClick = {
+                            if (state.creating) return@MochiButton
+                            scope.launch {
+                                val result = store.create(urlInput, slugInput, noteInput)
+                                result.onSuccess { link ->
+                                    val fullShort = state.config.shortUrlOf(link.slug)
+                                    if (fullShort.isNotBlank()) {
+                                        clipboardHelper.copy("short_url", fullShort)
+                                    }
+                                    urlInput = ""
+                                    slugInput = ""
+                                    noteInput = ""
+                                    formError = null
+                                    createSheet.hide()
+                                    toast.show("已生成并复制", subtitle = fullShort.ifBlank { link.slug })
+                                }.onFailure { err ->
+                                    formError = err.message ?: "生成失败"
+                                }
+                            }
+                        },
+                        enabled = !state.creating && urlInput.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (state.creating) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MochiActivityIndicator(size = 18.dp, color = cs.onPrimary)
+                                Text("正在生成…")
+                            }
+                        } else {
+                            Text("生成并复制")
+                        }
                     }
                 }
             }
@@ -354,13 +365,4 @@ fun SurlScreen(
             },
         ),
     )
-}
-
-private val ShortDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd")
-
-private fun formatShortDate(epochMs: Long): String {
-    if (epochMs <= 0L) return ""
-    return Instant.ofEpochMilli(epochMs)
-        .atZone(ZoneId.systemDefault())
-        .format(ShortDateFormatter)
 }

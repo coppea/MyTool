@@ -128,7 +128,7 @@ class SurlConfigTest {
     }
 
     @Test
-    fun visualsExtractHostInferIconAndAssignStableColor() {
+    fun visualsFormatDisplayTitleAndCompactUrl() {
         assertEquals("github.com", SurlVisuals.extractHost("https://www.GitHub.com/coppea/MyTool"))
         assertEquals("", SurlVisuals.extractHost("not a valid url"))
 
@@ -139,15 +139,9 @@ class SurlConfigTest {
         assertEquals("github.com", SurlVisuals.displayTitle(noNote))
         assertEquals("s3", SurlVisuals.displayTitle(badUrl))
 
-        assertEquals("code", SurlVisuals.iconForUrl("https://github.com/coppea/MyTool"))
-        assertEquals("tv", SurlVisuals.iconForUrl("https://www.bilibili.com/video/BV1"))
-        assertEquals("cloud", SurlVisuals.iconForUrl("https://pan.baidu.com/s/123"))
-        assertEquals("file-text", SurlVisuals.iconForUrl("https://www.notion.so/page"))
-        assertEquals("link-2", SurlVisuals.iconForUrl("https://example.com/foo"))
-
-        val idx1 = SurlVisuals.colorIndexFor(withNote)
-        val idx2 = SurlVisuals.colorIndexFor(noNote)
-        assertEquals(idx1, idx2)
-        assertTrue(idx1 in 0 until SurlVisuals.PALETTE_SIZE)
+        assertEquals("ip.net.coffee", SurlVisuals.compactUrl("https://ip.net.coffee/"))
+        assertEquals("itdog.cn/ping", SurlVisuals.compactUrl("https://www.itdog.cn/ping/"))
+        assertEquals("youtube.com/watch?v=123", SurlVisuals.compactUrl("https://www.youtube.com/watch?v=123"))
+        assertEquals("example.com/a/b", SurlVisuals.compactUrl("http://example.com/a/b"))
     }
 }

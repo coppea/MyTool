@@ -74,17 +74,8 @@ data class SurlUiState(
 )
 
 object SurlVisuals {
-    const val PALETTE_SIZE: Int = 8
-
-    private val ICON_RULES: List<Pair<List<String>, String>> = listOf(
-        listOf("github", "gitlab", "gitee", "bitbucket", "stackoverflow", "codepen", "npmjs", "pypi") to "code",
-        listOf("bilibili", "b23.tv", "youtube", "youtu.be", "vimeo", "douyin", "iqiyi", "youku", "netflix") to "tv",
-        listOf("pan.baidu", "quark", "aliyundrive", "alipan", "drive.google", "icloud", "onedrive", "dropbox", "123pan", "lanzou") to "cloud",
-        listOf("docs.google", "notion", "feishu", "lark", "yuque", "shimo", "wolai", "docs.", "wiki") to "file-text",
-        listOf("mp.weixin", "zhihu", "juejin", "medium", "substack", "csdn", "cnblogs") to "book-open",
-        listOf("taobao", "tmall", "jd.com", "pinduoduo", "amazon", "xiaohongshu") to "shopping-bag",
-        listOf("music.163", "y.qq", "spotify", "music.apple") to "music",
-    )
+    private val SCHEME_RE = Regex("^https?://", RegexOption.IGNORE_CASE)
+    private val WWW_RE = Regex("^www\\.", RegexOption.IGNORE_CASE)
 
     fun extractHost(url: String): String =
         runCatching { URI(url.trim()).host }
@@ -96,16 +87,12 @@ object SurlVisuals {
     fun displayTitle(link: SurlLink): String =
         link.note.trim().ifEmpty { extractHost(link.url).ifEmpty { link.slug } }
 
-    fun iconForUrl(url: String): String {
-        val host = extractHost(url)
-        if (host.isEmpty()) return "link-2"
-        return ICON_RULES.firstOrNull { (keywords, _) ->
-            keywords.any { host.contains(it) }
-        }?.second ?: "link-2"
-    }
-
-    fun colorIndexFor(link: SurlLink): Int {
-        val key = extractHost(link.url).ifEmpty { link.slug }
-        return (key.hashCode() and 0x7FFFFFFF) % PALETTE_SIZE
+    fun compactUrl(url: String): String {
+        val trimmed = url.trim()
+        val stripped = trimmed
+            .replaceFirst(SCHEME_RE, "")
+            .replaceFirst(WWW_RE, "")
+            .trimEnd('/')
+        return stripped.ifEmpty { trimmed }
     }
 }
