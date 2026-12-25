@@ -338,7 +338,7 @@ object Sub2ClashEngine {
         applyTransport(map, query)
 
         val sni = query["sni"].orEmpty().ifBlank { query["peer"].orEmpty() }
-        val network = map.stringOrEmpty("network")
+        val network = (map["network"] as? JsonPrimitive)?.content.orEmpty()
         if (sni.isNotBlank()) {
             map["servername"] = JsonPrimitive(sni)
         } else if (network == "ws" && !query["host"].isNullOrBlank()) {
