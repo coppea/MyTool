@@ -21,6 +21,10 @@ import cn.coppea.mytool.feature.subs.SubsClient
 import cn.coppea.mytool.feature.subs.SubsStore
 import cn.coppea.mytool.feature.surl.SurlClient
 import cn.coppea.mytool.feature.surl.SurlStore
+import cn.coppea.mytool.feature.update.SharedPrefsUpdateLocalPrefs
+import cn.coppea.mytool.feature.update.SystemApkDownloader
+import cn.coppea.mytool.feature.update.UpdateClient
+import cn.coppea.mytool.feature.update.UpdateStore
 import coil.ImageLoader
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -62,6 +66,14 @@ class AppContainer(context: Context) {
     val mailStore: MailStore = MailStore(secretStore, MailClient(httpClient))
     val surlStore: SurlStore = SurlStore(secretStore, SurlClient(httpClient))
     val subsStore: SubsStore = SubsStore(secretStore, SubsClient(httpClient))
+    val updateStore: UpdateStore = UpdateStore(
+        secretStore = secretStore,
+        api = UpdateClient(httpClient),
+        downloader = SystemApkDownloader(appContext),
+        prefs = SharedPrefsUpdateLocalPrefs(appContext),
+        localTag = BuildConfig.VERSION_TAG,
+        localVersionCode = BuildConfig.VERSION_CODE,
+    )
 
     fun publishSharedText(text: String) {
         val clean = text.trim()

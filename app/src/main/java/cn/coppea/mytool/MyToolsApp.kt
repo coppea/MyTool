@@ -97,6 +97,8 @@ fun MyToolsApp(container: AppContainer) {
                     HomeScreen(
                         features = features,
                         spans = spans,
+                        updateStore = container.updateStore,
+                        toast = toast,
                         onMoveFeature = { from, to -> container.featureOrderStore.move(from, to) },
                         onSpanChange = { feature, span -> container.featureOrderStore.setSpan(feature.id, span) },
                         onOpenFeature = { descriptor ->

@@ -1,6 +1,8 @@
 package cn.coppea.mytool.feature.home
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,8 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -26,9 +31,17 @@ import androidx.compose.ui.unit.dp
 import cn.coppea.mytool.BuildConfig
 import cn.coppea.mytool.core.registry.FeatureDescriptor
 import cn.coppea.mytool.core.ui.MochiIconTileShape
+import cn.coppea.mytool.feature.update.UpdateApiException
+import cn.coppea.mytool.feature.update.UpdateSheet
+import cn.coppea.mytool.feature.update.UpdateStore
+import cn.coppea.mytool.feature.update.UpdateVerdict
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiBarIconButton
+import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
+import ui.feice.mochi.basic.mochiSheetBackdrop
+import ui.feice.mochi.basic.rememberMochiSheetState
 import ui.feice.mochi.effect.content.MochiMorphIcon
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.icons.rememberMochiLucideIcon
@@ -39,61 +52,136 @@ import ui.feice.mochi.navigation.mochiNavSource
 import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     features: List<FeatureDescriptor>,
     spans: Map<String, Int>,
+    updateStore: UpdateStore,
+    toast: MochiToastState,
     onMoveFeature: (from: Int, to: Int) -> Unit,
     onSpanChange: (FeatureDescriptor, Int) -> Unit,
     onOpenFeature: (FeatureDescriptor) -> Unit,
 ) {
     val scrollState = rememberScrollState()
     var editingOrder by rememberSaveable { mutableStateOf(false) }
+    val updateSheet = rememberMochiSheetState()
+    val updateState by updateStore.state.collectAsState()
+    val scope = rememberCoroutineScope()
 
-    MochiLargeTitleScaffold(
-        title = "我的工具",
-        subtitle = if (editingOrder) "拖动排序或调整卡片宽度" else null,
-        scrollState = scrollState,
-        actions = {
-            val editIconName = if (editingOrder) "check" else "pencil"
-            val editIconVector = rememberMochiLucideIcon(editIconName)
-            MochiBarIconButton(
-                onClick = { editingOrder = !editingOrder },
-                modifier = Modifier.semantics {
-                    contentDescription = if (editingOrder) "完成编辑" else "整理工具"
-                },
-                navId = "home.edit",
-                contentKey = editIconName,
-            ) {
-                if (editIconVector != null) {
-                    MochiMorphIcon(editIconVector)
-                } else {
-                    MochiLucideIcon(editIconName)
-                }
-            }
-        },
+    LaunchedEffect(Unit) {
+        updateStore.checkOnStartupIfEnabled()
+    }
+
+    val footerText = when {
+        updateState.checking -> "检查中…"
+        updateState.hasAvailableUpdate -> "${BuildConfig.VERSION_TAG} · 有新版本 ${updateState.release?.tag.orEmpty()}"
+        else -> BuildConfig.VERSION_TAG
+    }
+    val footerColor = if (updateState.hasAvailableUpdate) {
+        MochiTheme.colorScheme.primary
+    } else {
+        MochiTheme.colorScheme.onSurfaceVariant
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .mochiSheetBackdrop(updateSheet),
     ) {
-        MochiEditableGrid(
-            items = features.toImmutableList(),
-            key = { it.id.key },
-            onMove = onMoveFeature,
-            editing = editingOrder,
-            span = { feature -> spans[feature.id.key] ?: feature.defaultSpan },
-            onSpanChange = onSpanChange,
-            onItemClick = if (editingOrder) null else ({ feature -> onOpenFeature(feature) }),
+        MochiLargeTitleScaffold(
+            title = "我的工具",
+            subtitle = if (editingOrder) "拖动排序或调整卡片宽度" else null,
             scrollState = scrollState,
-            rowHeight = 112.dp,
-        ) { feature, actualSpan ->
-            FeatureTile(feature = feature, actualSpan = actualSpan)
+            actions = {
+                val editIconName = if (editingOrder) "check" else "pencil"
+                val editIconVector = rememberMochiLucideIcon(editIconName)
+                MochiBarIconButton(
+                    onClick = { editingOrder = !editingOrder },
+                    modifier = Modifier.semantics {
+                        contentDescription = if (editingOrder) "完成编辑" else "整理工具"
+                    },
+                    navId = "home.edit",
+                    contentKey = editIconName,
+                ) {
+                    if (editIconVector != null) {
+                        MochiMorphIcon(editIconVector)
+                    } else {
+                        MochiLucideIcon(editIconName)
+                    }
+                }
+            },
+        ) {
+            MochiEditableGrid(
+                items = features.toImmutableList(),
+                key = { it.id.key },
+                onMove = onMoveFeature,
+                editing = editingOrder,
+                span = { feature -> spans[feature.id.key] ?: feature.defaultSpan },
+                onSpanChange = onSpanChange,
+                onItemClick = if (editingOrder) null else ({ feature -> onOpenFeature(feature) }),
+                scrollState = scrollState,
+                rowHeight = 112.dp,
+            ) { feature, actualSpan ->
+                FeatureTile(feature = feature, actualSpan = actualSpan)
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = {
+                            if (updateState.checking) return@combinedClickable
+                            when {
+                                !updateState.hasToken -> updateSheet.show()
+                                updateState.download.isActive || updateState.isCurrentReleaseDownloaded -> {
+                                    updateStore.refreshDownloadStatus()
+                                    updateSheet.show()
+                                }
+                                updateState.hasAvailableUpdate -> updateSheet.show()
+                                else -> {
+                                    scope.launch {
+                                        updateStore.checkForUpdates(silent = false)
+                                            .onSuccess { outcome ->
+                                                when (outcome.verdict) {
+                                                    UpdateVerdict.AVAILABLE -> updateSheet.show()
+                                                    UpdateVerdict.LATEST -> toast.show("已是最新版 ${BuildConfig.VERSION_TAG}")
+                                                    UpdateVerdict.LOCAL_NEWER -> toast.show("当前版本更新于远端（${outcome.release.tag}）")
+                                                    UpdateVerdict.DEV -> {
+                                                        toast.show("当前为开发版，远端最新 ${outcome.release.tag}")
+                                                        updateSheet.show()
+                                                    }
+                                                    UpdateVerdict.UNKNOWN -> updateSheet.show()
+                                                }
+                                            }
+                                            .onFailure { err ->
+                                                toast.show("检查更新失败", subtitle = err.message)
+                                                if (err is UpdateApiException && (err.statusCode == 401 || err.statusCode == 404)) {
+                                                    updateSheet.show()
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        onLongClick = { updateSheet.show() },
+                    )
+                    .padding(top = 10.dp, bottom = 18.dp)
+                    .semantics { contentDescription = "版本 ${BuildConfig.VERSION_TAG}，点击检查更新，长按打开更新设置" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = footerText,
+                    style = MochiTheme.textStyles.footnote.copy(textAlign = TextAlign.Center),
+                    color = footerColor,
+                )
+            }
         }
 
-        Text(
-            text = BuildConfig.VERSION_TAG,
-            style = MochiTheme.textStyles.footnote.copy(textAlign = TextAlign.Center),
-            color = MochiTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp, bottom = 16.dp),
+        UpdateSheet(
+            state = updateSheet,
+            store = updateStore,
+            toast = toast,
         )
     }
 }
