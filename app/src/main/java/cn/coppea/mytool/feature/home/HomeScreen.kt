@@ -88,9 +88,8 @@ fun HomeScreen(
 
         Text(
             text = BuildConfig.VERSION_TAG,
-            style = MochiTheme.textStyles.footnote,
+            style = MochiTheme.textStyles.footnote.copy(textAlign = TextAlign.Center),
             color = MochiTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp, bottom = 16.dp),
