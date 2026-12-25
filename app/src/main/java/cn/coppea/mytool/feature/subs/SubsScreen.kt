@@ -571,7 +571,6 @@ private fun SubsDetailBody(
             if (!item.once || amort != null) {
                 MochiListRow(
                     title = if (item.once) "摊销月均" else "折合月均",
-                    subtitle = if (item.once && amort != null) "按 $amort 天摊销" else null,
                     leading = { MochiLucideIcon("calculator", size = 18.dp, tint = accent) },
                     trailing = { DetailValueText("${SubsCalculator.fmtMoney(SubsCalculator.monthlyAmount(item))}/月") },
                 )
@@ -592,9 +591,14 @@ private fun SubsDetailBody(
             }
             MochiListRow(
                 title = if (item.once) "到期日期" else "下次日期",
-                subtitle = hint.ifBlank { null },
                 leading = { MochiLucideIcon("calendar", size = 18.dp, tint = dateIconColor) },
-                trailing = { DetailValueText(item.nextAt, color = dateValueColor) },
+                trailing = {
+                    DetailValueText(
+                        text = item.nextAt,
+                        color = dateValueColor,
+                        subtitle = hint.ifBlank { null },
+                    )
+                },
             )
             if (!item.once) {
                 MochiListRow(
@@ -617,9 +621,14 @@ private fun SubsDetailBody(
             if (nextPriceVal != null && !item.once && item.rateUntil.isNotBlank()) {
                 MochiListRow(
                     title = "调价预告",
-                    subtitle = "${item.rateUntil} 起调整",
                     leading = { MochiLucideIcon("trending-up", size = 18.dp, tint = amber) },
-                    trailing = { DetailValueText(SubsCalculator.fmtMoney(nextPriceVal), color = amber) },
+                    trailing = {
+                        DetailValueText(
+                            text = SubsCalculator.fmtMoney(nextPriceVal),
+                            color = amber,
+                            subtitle = "${item.rateUntil} 起调整",
+                        )
+                    },
                 )
             }
         }
@@ -680,11 +689,32 @@ private fun SubsDetailBody(
 private fun DetailValueText(
     text: String,
     color: Color = MochiTheme.colorScheme.onSurface,
+    subtitle: String? = null,
 ) {
-    Text(
-        text = text,
-        style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.Medium),
-        color = color,
-        maxLines = 1,
-    )
+    if (subtitle.isNullOrBlank()) {
+        Text(
+            text = text,
+            style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.Medium),
+            color = color,
+            maxLines = 1,
+        )
+    } else {
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = text,
+                style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.Medium),
+                color = color,
+                maxLines = 1,
+            )
+            Text(
+                text = subtitle,
+                style = MochiTheme.textStyles.footnote,
+                color = MochiTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
 }

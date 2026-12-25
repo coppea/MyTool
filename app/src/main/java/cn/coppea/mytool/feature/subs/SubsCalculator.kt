@@ -49,7 +49,6 @@ object SubsCalculator {
     private val COLOR_RE = Regex("^#[0-9a-f]{6}$", RegexOption.IGNORE_CASE)
     private val CTRL_RE = Regex("[\\x00-\\x1f\\x7f]")
     private val NOTE_CTRL_RE = Regex("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]")
-    private val WEEK_LABELS = arrayOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
     private val YMD_FORMATTER: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 
     fun parseYmd(raw: String?): LocalDate? {
@@ -69,14 +68,12 @@ object SubsCalculator {
 
     fun dateHint(ymd: String, today: LocalDate = LocalDate.now()): String {
         val target = parseYmd(ymd) ?: return ""
-        val wd = WEEK_LABELS[target.dayOfWeek.value - 1]
         val diff = ChronoUnit.DAYS.between(today, target)
-        val tail = when {
+        return when {
             diff == 0L -> "今天"
             diff > 0L -> "还有 $diff 天"
             else -> "已过 ${-diff} 天"
         }
-        return "$wd · $tail"
     }
 
     fun addPeriods(anchor: LocalDate, k: Int, every: Int, unit: String): LocalDate {

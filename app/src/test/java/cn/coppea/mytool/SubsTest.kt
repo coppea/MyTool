@@ -73,6 +73,12 @@ class SubsTest {
             LocalDate.of(2027, 1, 15),
             SubsCalculator.autoAdvanceTo(autoItem, today = LocalDate.of(2026, 12, 25)),
         )
+
+        val today = LocalDate.of(2026, 12, 26)
+        assertEquals("今天", SubsCalculator.dateHint("2026-12-26", today))
+        assertEquals("还有 39 天", SubsCalculator.dateHint("2027-02-03", today))
+        assertEquals("已过 3 天", SubsCalculator.dateHint("2026-12-23", today))
+        assertEquals("", SubsCalculator.dateHint("invalid", today))
     }
 
     @Test
