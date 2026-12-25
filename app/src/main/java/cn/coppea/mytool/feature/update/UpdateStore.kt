@@ -60,9 +60,9 @@ data class UpdateUiState(
         get() = verdict == UpdateVerdict.AVAILABLE && release != null
 
     val isCurrentReleaseDownloaded: Boolean
-        get() = download.phase == ApkDownloadPhase.SUCCESSFUL &&
-            release != null &&
-            download.tag == release.tag
+        get() = hasAvailableUpdate &&
+            download.phase == ApkDownloadPhase.SUCCESSFUL &&
+            download.tag == release?.tag
 }
 
 class UpdateStore(
@@ -78,13 +78,29 @@ class UpdateStore(
     private val _state = MutableStateFlow(loadInitialState(localVersionCode))
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
 
+    private fun isAlreadyInstalled(tag: String, localBuildNum: Int?): Boolean {
+        val clean = tag.trim()
+        if (clean.isEmpty()) return false
+        if (clean.equals(localTag.trim(), ignoreCase = true)) return true
+        val remoteBuild = UpdateLogic.tagToBuild(clean) ?: return false
+        return localBuildNum != null && remoteBuild <= localBuildNum
+    }
+
+    private fun clearStaleDownloadIfInstalled(localBuildNum: Int?): ApkDownloadStatus {
+        val savedId = prefs.lastDownloadId
+        val savedTag = prefs.lastDownloadTag
+        if (savedId <= 0L) return ApkDownloadStatus()
+        if (isAlreadyInstalled(savedTag, localBuildNum)) {
+            prefs.lastDownloadId = -1L
+            prefs.lastDownloadTag = ""
+            return ApkDownloadStatus()
+        }
+        return downloader.queryStatus(savedId, savedTag)
+    }
+
     private fun loadInitialState(localVersionCode: Int): UpdateUiState {
         val localBuildNum = UpdateLogic.localBuild(localVersionCode, localTag)
-        val initialDownload = if (prefs.lastDownloadId > 0L) {
-            downloader.queryStatus(prefs.lastDownloadId, prefs.lastDownloadTag)
-        } else {
-            ApkDownloadStatus()
-        }
+        val initialDownload = clearStaleDownloadIfInstalled(localBuildNum)
         return try {
             val token = scoped.get(KEY_TOKEN).orEmpty().trim()
             UpdateUiState(
@@ -144,12 +160,46 @@ class UpdateStore(
         _state.update { it.copy(autoCheck = enabled) }
     }
 
-    suspend fun checkOnStartupIfEnabled() {
-        if (startupCheckDone) return
+    suspend fun checkOnStartupIfEnabled(): UpdateCheckOutcome? {
+        if (startupCheckDone) return null
         startupCheckDone = true
         val snapshot = _state.value
-        if (!snapshot.hasToken || !snapshot.autoCheck) return
-        checkForUpdates(silent = true)
+        if (!snapshot.hasToken || !snapshot.autoCheck) return null
+        return checkAndAutoDownload(silent = true).getOrNull()
+    }
+
+    suspend fun checkAndAutoDownload(silent: Boolean = false): Result<UpdateCheckOutcome> {
+        val checkResult = checkForUpdates(silent = silent)
+        val outcome = checkResult.getOrElse { return Result.failure(it) }
+        if (outcome.verdict != UpdateVerdict.AVAILABLE) {
+            return Result.success(outcome)
+        }
+        refreshDownloadStatus()
+        val dl = _state.value.download
+        val targetTag = outcome.release.tag
+        return when {
+            dl.tag == targetTag && dl.isActive -> {
+                Result.success(outcome.copy(downloadAction = AutoDownloadAction.ALREADY_DOWNLOADING))
+            }
+            dl.tag == targetTag && dl.phase == ApkDownloadPhase.SUCCESSFUL -> {
+                Result.success(outcome.copy(downloadAction = AutoDownloadAction.ALREADY_DOWNLOADED))
+            }
+            else -> {
+                startDownload().fold(
+                    onSuccess = {
+                        Result.success(outcome.copy(downloadAction = AutoDownloadAction.STARTED))
+                    },
+                    onFailure = { err ->
+                        Result.success(
+                            outcome.copy(
+                                downloadAction = AutoDownloadAction.FAILED,
+                                downloadError = err.message ?: "无法提交系统下载",
+                            ),
+                        )
+                    },
+                )
+            }
+        }
     }
 
     suspend fun checkForUpdates(silent: Boolean = false): Result<UpdateCheckOutcome> {
@@ -238,14 +288,7 @@ class UpdateStore(
     }
 
     fun refreshDownloadStatus() {
-        val id = prefs.lastDownloadId
-        if (id <= 0L) {
-            if (_state.value.download.phase != ApkDownloadPhase.IDLE) {
-                _state.update { it.copy(download = ApkDownloadStatus()) }
-            }
-            return
-        }
-        val status = downloader.queryStatus(id, prefs.lastDownloadTag)
+        val status = clearStaleDownloadIfInstalled(_state.value.localBuild)
         _state.update { it.copy(download = status) }
     }
 

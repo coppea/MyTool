@@ -32,6 +32,7 @@ import cn.coppea.mytool.BuildConfig
 import cn.coppea.mytool.core.registry.FeatureDescriptor
 import cn.coppea.mytool.core.ui.MochiIconTileShape
 import cn.coppea.mytool.core.ui.MochiPalette
+import cn.coppea.mytool.feature.update.AutoDownloadAction
 import cn.coppea.mytool.feature.update.UpdateApiException
 import cn.coppea.mytool.feature.update.UpdateSheet
 import cn.coppea.mytool.feature.update.UpdateStore
@@ -71,24 +72,27 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
-        updateStore.checkOnStartupIfEnabled()
+        val outcome = updateStore.checkOnStartupIfEnabled()
+        if (outcome?.downloadAction == AutoDownloadAction.STARTED) {
+            toast.show("发现新版本 ${outcome.release.tag}，已开始后台下载")
+        }
     }
 
     val cs = MochiTheme.colorScheme
     val dl = updateState.download
     val footerText = when {
-        dl.isActive -> {
+        updateState.checking -> "检查中…"
+        updateState.hasAvailableUpdate && dl.isActive -> {
             val pct = dl.progress?.let { " ${(it * 100).toInt()}%" }.orEmpty()
             "正在下载 ${dl.tag}$pct"
         }
-        updateState.isCurrentReleaseDownloaded -> "${dl.tag} 已就绪"
-        updateState.checking -> "检查中…"
+        updateState.isCurrentReleaseDownloaded -> "${dl.tag} 已下载"
         updateState.hasAvailableUpdate -> "${BuildConfig.VERSION_TAG} · 有新版本 ${updateState.release?.tag.orEmpty()}"
         else -> BuildConfig.VERSION_TAG
     }
     val footerColor = when {
         updateState.isCurrentReleaseDownloaded -> MochiPalette.Green.resolve(cs.isDark)
-        dl.isActive || updateState.hasAvailableUpdate -> cs.primary
+        updateState.hasAvailableUpdate -> cs.primary
         else -> cs.onSurfaceVariant
     }
 
@@ -140,36 +144,40 @@ fun HomeScreen(
                     .combinedClickable(
                         onClick = {
                             if (updateState.checking) return@combinedClickable
-                            when {
-                                !updateState.hasToken -> updateSheet.show()
-                                updateState.download.isActive || updateState.isCurrentReleaseDownloaded -> {
-                                    updateStore.refreshDownloadStatus()
-                                    updateSheet.show()
-                                }
-                                updateState.hasAvailableUpdate -> updateSheet.show()
-                                else -> {
-                                    scope.launch {
-                                        updateStore.checkForUpdates(silent = false)
-                                            .onSuccess { outcome ->
-                                                when (outcome.verdict) {
-                                                    UpdateVerdict.AVAILABLE -> updateSheet.show()
-                                                    UpdateVerdict.LATEST -> toast.show("已是最新版 ${BuildConfig.VERSION_TAG}")
-                                                    UpdateVerdict.LOCAL_NEWER -> toast.show("当前版本更新于远端（${outcome.release.tag}）")
-                                                    UpdateVerdict.DEV -> {
-                                                        toast.show("当前为开发版，远端最新 ${outcome.release.tag}")
-                                                        updateSheet.show()
-                                                    }
-                                                    UpdateVerdict.UNKNOWN -> updateSheet.show()
-                                                }
+                            if (!updateState.hasToken) {
+                                updateSheet.show()
+                                return@combinedClickable
+                            }
+                            scope.launch {
+                                updateStore.checkAndAutoDownload(silent = false)
+                                    .onSuccess { outcome ->
+                                        when (outcome.verdict) {
+                                            UpdateVerdict.AVAILABLE -> when (outcome.downloadAction) {
+                                                AutoDownloadAction.STARTED ->
+                                                    toast.show("发现新版本 ${outcome.release.tag}，已推送至系统下载")
+                                                AutoDownloadAction.ALREADY_DOWNLOADING ->
+                                                    toast.show("${outcome.release.tag} 正在系统下载中")
+                                                AutoDownloadAction.ALREADY_DOWNLOADED ->
+                                                    toast.show("${outcome.release.tag} 已下载，请在系统下载管理中安装")
+                                                AutoDownloadAction.FAILED ->
+                                                    toast.show("自动下载失败", subtitle = outcome.downloadError)
+                                                AutoDownloadAction.NONE -> Unit
                                             }
-                                            .onFailure { err ->
-                                                toast.show("检查更新失败", subtitle = err.message)
-                                                if (err is UpdateApiException && (err.statusCode == 401 || err.statusCode == 404)) {
-                                                    updateSheet.show()
-                                                }
-                                            }
+                                            UpdateVerdict.LATEST,
+                                            UpdateVerdict.LOCAL_NEWER ->
+                                                toast.show("已是最新版 ${BuildConfig.VERSION_TAG}")
+                                            UpdateVerdict.DEV ->
+                                                toast.show("当前为开发版，远端最新 ${outcome.release.tag}")
+                                            UpdateVerdict.UNKNOWN ->
+                                                toast.show("暂无法识别远端版本：${outcome.release.tag}")
+                                        }
                                     }
-                                }
+                                    .onFailure { err ->
+                                        toast.show("检查更新失败", subtitle = err.message)
+                                        if (err is UpdateApiException && (err.statusCode == 401 || err.statusCode == 404)) {
+                                            updateSheet.show()
+                                        }
+                                    }
                             }
                         },
                         onLongClick = { updateSheet.show() },

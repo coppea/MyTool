@@ -607,7 +607,7 @@ private fun SubsDetailBody(
                     },
                 )
             }
-            if (hasNextPrice && nextPriceVal != null) {
+            if (nextPriceVal != null && !item.once && item.rateUntil.isNotBlank()) {
                 MochiListRow(
                     title = "调价预告",
                     subtitle = "${item.rateUntil} 起调整",

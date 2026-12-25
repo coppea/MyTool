@@ -4,6 +4,7 @@ import cn.coppea.mytool.core.security.SecretStore
 import cn.coppea.mytool.feature.update.ApkDownloadPhase
 import cn.coppea.mytool.feature.update.ApkDownloadStatus
 import cn.coppea.mytool.feature.update.ApkDownloader
+import cn.coppea.mytool.feature.update.AutoDownloadAction
 import cn.coppea.mytool.feature.update.ReleaseInfo
 import cn.coppea.mytool.feature.update.UPDATE_ALLOWED_ASSET_PREFIX
 import cn.coppea.mytool.feature.update.UpdateApi
@@ -172,6 +173,68 @@ class UpdateTest {
         assertTrue(store.clearToken().isSuccess)
         assertFalse(store.state.value.hasToken)
         assertNull(store.state.value.release)
+    }
+
+    @Test
+    fun clearsStaleDownloadedStateOnceVersionInstalledAndAutoDownloadsNewer() = runTest {
+        val secrets = InMemorySecretStore()
+        val prefs = InMemoryPrefs().apply {
+            lastDownloadId = 88L
+            lastDownloadTag = "V1.34"
+        }
+        var enqueued = 0
+        var phase = ApkDownloadPhase.RUNNING
+        val fakeDownloader = object : ApkDownloader {
+            override fun enqueue(url: String, token: String, fileName: String, replaceId: Long?): Result<Long> {
+                enqueued += 1
+                return Result.success(200L + enqueued)
+            }
+            override fun queryStatus(downloadId: Long, tag: String): ApkDownloadStatus =
+                ApkDownloadStatus(downloadId = downloadId, tag = tag, phase = phase, bytesDownloaded = 50L, bytesTotal = 100L)
+            override fun openSystemDownloads(): Boolean = true
+        }
+        var remote = ReleaseInfo(
+            tag = "V1.34",
+            versionCode = 34,
+            assetUrl = "${UPDATE_ALLOWED_ASSET_PREFIX}releases/assets/101",
+            size = 3_400_000L,
+        )
+        val fakeApi = object : UpdateApi {
+            override suspend fun fetchLatestRelease(token: String): ReleaseInfo = remote
+        }
+
+        // Already running V1.34 with stale downloaded tag V1.34 -> must clear immediately
+        val store = UpdateStore(secrets, fakeApi, fakeDownloader, prefs, localTag = "V1.34", localVersionCode = 34)
+        assertEquals(-1L, prefs.lastDownloadId)
+        assertEquals("", prefs.lastDownloadTag)
+        assertFalse(store.state.value.isCurrentReleaseDownloaded)
+        assertEquals(ApkDownloadPhase.IDLE, store.state.value.download.phase)
+
+        // When remote is LATEST, checkAndAutoDownload must NOT enqueue
+        store.saveToken("tok")
+        val latestRes = store.checkAndAutoDownload(silent = false).getOrThrow()
+        assertEquals(UpdateVerdict.LATEST, latestRes.verdict)
+        assertEquals(AutoDownloadAction.NONE, latestRes.downloadAction)
+        assertEquals(0, enqueued)
+
+        // When remote is newer V1.35, auto-enqueues once
+        remote = remote.copy(tag = "V1.35", versionCode = 35)
+        val started = store.checkAndAutoDownload(silent = false).getOrThrow()
+        assertEquals(UpdateVerdict.AVAILABLE, started.verdict)
+        assertEquals(AutoDownloadAction.STARTED, started.downloadAction)
+        assertEquals(1, enqueued)
+
+        // Calling again while active must NOT double-enqueue
+        val active = store.checkAndAutoDownload(silent = false).getOrThrow()
+        assertEquals(AutoDownloadAction.ALREADY_DOWNLOADING, active.downloadAction)
+        assertEquals(1, enqueued)
+
+        // Calling again once downloaded must NOT double-enqueue
+        phase = ApkDownloadPhase.SUCCESSFUL
+        val done = store.checkAndAutoDownload(silent = false).getOrThrow()
+        assertEquals(AutoDownloadAction.ALREADY_DOWNLOADED, done.downloadAction)
+        assertTrue(store.state.value.isCurrentReleaseDownloaded)
+        assertEquals(1, enqueued)
     }
 
     private class InMemoryPrefs : UpdateLocalPrefs {

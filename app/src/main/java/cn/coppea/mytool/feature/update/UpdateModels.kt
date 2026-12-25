@@ -67,9 +67,19 @@ data class ApkDownloadStatus(
         }
 }
 
+enum class AutoDownloadAction {
+    NONE,
+    STARTED,
+    ALREADY_DOWNLOADING,
+    ALREADY_DOWNLOADED,
+    FAILED,
+}
+
 data class UpdateCheckOutcome(
     val release: ReleaseInfo,
     val verdict: UpdateVerdict,
+    val downloadAction: AutoDownloadAction = AutoDownloadAction.NONE,
+    val downloadError: String? = null,
 )
 
 class UpdateApiException(

@@ -312,11 +312,21 @@ fun UpdateSheet(
                                         editingToken = false
                                         localError = null
                                         scope.launch {
-                                            store.checkForUpdates(silent = false)
+                                            store.checkAndAutoDownload(silent = false)
                                                 .onSuccess { outcome ->
-                                                    if (outcome.verdict == UpdateVerdict.LATEST) {
-                                                        toast.show("已是最新版 ${ui.localTag}")
+                                                    when {
+                                                        outcome.downloadAction == AutoDownloadAction.STARTED ->
+                                                            toast.show("发现新版本 ${outcome.release.tag}，已推送至系统下载")
+                                                        outcome.downloadAction == AutoDownloadAction.ALREADY_DOWNLOADING ->
+                                                            toast.show("${outcome.release.tag} 正在系统下载中")
+                                                        outcome.downloadAction == AutoDownloadAction.ALREADY_DOWNLOADED ->
+                                                            toast.show("${outcome.release.tag} 已下载，请在系统下载管理中安装")
+                                                        outcome.downloadAction == AutoDownloadAction.FAILED ->
+                                                            toast.show("自动下载失败", subtitle = outcome.downloadError)
+                                                        outcome.verdict == UpdateVerdict.LATEST || outcome.verdict == UpdateVerdict.LOCAL_NEWER ->
+                                                            toast.show("已是最新版 ${ui.localTag}")
                                                     }
+                                                    state.hide()
                                                 }
                                                 .onFailure { err ->
                                                     toast.show("检查失败", subtitle = err.message)
@@ -339,7 +349,7 @@ fun UpdateSheet(
                             },
                         )
                         MochiListRow(
-                            title = "启动时静默检查",
+                            title = "启动时自动检查并下载",
                             trailing = {
                                 MochiSwitch(
                                     checked = ui.autoCheck,
