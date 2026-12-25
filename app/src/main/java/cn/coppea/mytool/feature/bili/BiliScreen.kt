@@ -1,7 +1,5 @@
 package cn.coppea.mytool.feature.bili
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -29,6 +28,7 @@ import cn.coppea.mytool.core.ui.ClipboardHelper
 import cn.coppea.mytool.core.ui.MochiPalette
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
+import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiBarGroup
 import ui.feice.mochi.basic.MochiBarGroupItem
 import ui.feice.mochi.basic.MochiBarIconButton
@@ -164,75 +164,75 @@ fun BiliScreen(
             return@MochiLazyCompactTitleScaffold
         }
 
-        // Route B: cardless action stage directly on groupedBackground
+        // Route B: cardless full-width primary action directly on groupedBackground
         item(key = "composer") {
             Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                MochiButton(
+                    onClick = {
+                        val text = clipboardHelper.readText().orEmpty()
+                        scope.launch {
+                            val feedback = store.submitFromText(text)
+                            if (feedback.openDetail != null) {
+                                toast.show(feedback.message)
+                                onOpenDetail(feedback.openDetail.first, feedback.openDetail.second)
+                            } else if (feedback.message.isNotBlank()) {
+                                toast.show(feedback.message)
+                            }
+                        }
+                    },
+                    enabled = !state.submitting,
+                    style = MochiButtonStyle.Filled,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    MochiButton(
-                        onClick = {
-                            val text = clipboardHelper.readText().orEmpty()
-                            scope.launch {
-                                val feedback = store.submitFromText(text)
-                                if (feedback.openDetail != null) {
-                                    toast.show(feedback.message)
-                                    onOpenDetail(feedback.openDetail.first, feedback.openDetail.second)
-                                } else if (feedback.message.isNotBlank()) {
-                                    toast.show(feedback.message)
-                                }
-                            }
-                        },
-                        enabled = !state.submitting,
-                        style = MochiButtonStyle.Filled,
-                    ) {
-                        Text(if (state.submitting) "提交中…" else "粘贴并总结")
-                    }
-
-                    if (state.config.hasSessdata) {
+                    if (state.submitting) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            MochiActivityIndicator(size = 18.dp, color = cs.onPrimary)
                             Text(
-                                text = "不用 AI 字幕",
-                                style = MochiTheme.textStyles.subhead,
-                                color = if (state.skipAiSubtitle) cs.onSurface else cs.onSurfaceVariant,
-                                modifier = Modifier.clickable(
-                                    enabled = !state.submitting,
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) {
-                                    store.setSkipAiSubtitle(!state.skipAiSubtitle)
-                                },
+                                text = state.submitProgress ?: "提交中…",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            MochiSwitch(
-                                checked = state.skipAiSubtitle,
-                                onCheckedChange = { store.setSkipAiSubtitle(it) },
-                                enabled = !state.submitting,
-                            )
+                        }
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MochiLucideIcon("clipboard", size = 18.dp, tint = cs.onPrimary)
+                            Text("粘贴并总结")
                         }
                     }
                 }
 
-                val progressText = state.submitProgress
-                if (!progressText.isNullOrBlank()) {
-                    Text(
-                        text = progressText,
-                        style = MochiTheme.textStyles.footnote,
-                        color = cs.onSurfaceVariant,
-                    )
-                }
                 if (!state.submitError.isNullOrBlank()) {
                     Text(
                         text = state.submitError.orEmpty(),
                         style = MochiTheme.textStyles.footnote,
                         color = cs.error,
+                    )
+                }
+            }
+        }
+
+        if (state.config.hasSessdata) {
+            item(key = "options") {
+                MochiListSection {
+                    MochiListRow(
+                        title = "不用 AI 字幕",
+                        subtitle = "跳过 B 站字幕直接语音识别，提交后自动关闭",
+                        trailing = {
+                            MochiSwitch(
+                                checked = state.skipAiSubtitle,
+                                onCheckedChange = { store.setSkipAiSubtitle(it) },
+                                enabled = !state.submitting,
+                            )
+                        },
                     )
                 }
             }
