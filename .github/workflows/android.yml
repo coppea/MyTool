@@ -46,7 +46,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      artifact_ready: ${{ steps.artifact.outputs.ready }}
+      artifact_ready: ${{ steps.artifact_ready.outputs.ready }}
       version_tag: ${{ steps.ver.outputs.tag }}
     steps:
       - name: 检查签名 Secrets
@@ -123,6 +123,7 @@ jobs:
           retention-days: 7
 
       - name: 标记 Artifact 就绪
+        id: artifact_ready
         if: steps.artifact.outcome == 'success'
         run: echo "ready=true" >> "$GITHUB_OUTPUT"
 
