@@ -9,7 +9,11 @@ import cn.coppea.mytool.core.navigation.AppRoute
 import cn.coppea.mytool.core.registry.FeatureId
 import cn.coppea.mytool.core.registry.FeatureRegistry
 import cn.coppea.mytool.core.theme.MyToolsTheme
+import cn.coppea.mytool.feature.ghpic.GhpicScreen
+import cn.coppea.mytool.feature.ghpic.GhpicSettingsScreen
 import cn.coppea.mytool.feature.home.HomeScreen
+import cn.coppea.mytool.feature.mail.MailScreen
+import cn.coppea.mytool.feature.mail.MailSettingsScreen
 import cn.coppea.mytool.feature.placeholder.PlaceholderFeatureScreen
 import cn.coppea.mytool.feature.placeholder.PlaceholderSettingsScreen
 import cn.coppea.mytool.feature.subconv.SubConvScreen
@@ -87,6 +91,26 @@ fun MyToolsApp(container: AppContainer) {
                                 nav.push(AppRoute.FeatureSettings(FeatureId.SUBS.key))
                             },
                         )
+                        FeatureId.GHPIC -> GhpicScreen(
+                            store = container.ghpicStore,
+                            imageProcessor = container.ghpicImageProcessor,
+                            imageLoader = container.imageLoader,
+                            clipboardHelper = container.clipboardHelper,
+                            toast = toast,
+                            backTitle = backTitle,
+                            onOpenSettings = {
+                                nav.push(AppRoute.FeatureSettings(FeatureId.GHPIC.key))
+                            },
+                        )
+                        FeatureId.MAIL -> MailScreen(
+                            store = container.mailStore,
+                            clipboardHelper = container.clipboardHelper,
+                            toast = toast,
+                            backTitle = backTitle,
+                            onOpenSettings = {
+                                nav.push(AppRoute.FeatureSettings(FeatureId.MAIL.key))
+                            },
+                        )
                         FeatureId.SURL -> SurlScreen(
                             store = container.surlStore,
                             clipboardHelper = container.clipboardHelper,
@@ -117,6 +141,18 @@ fun MyToolsApp(container: AppContainer) {
                         null -> UnavailableRouteScreen(backTitle = backTitle)
                         FeatureId.SUBS -> SubsSettingsScreen(
                             store = container.subsStore,
+                            toast = toast,
+                            backTitle = backTitle,
+                            onSaved = { nav.pop() },
+                        )
+                        FeatureId.GHPIC -> GhpicSettingsScreen(
+                            store = container.ghpicStore,
+                            toast = toast,
+                            backTitle = backTitle,
+                            onSaved = { nav.pop() },
+                        )
+                        FeatureId.MAIL -> MailSettingsScreen(
+                            store = container.mailStore,
                             toast = toast,
                             backTitle = backTitle,
                             onSaved = { nav.pop() },

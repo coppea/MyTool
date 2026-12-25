@@ -119,6 +119,7 @@ dependencies {
 
     implementation(libs.okhttp)
     implementation(libs.okhttp.sse)
+    implementation(libs.coil.compose)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
