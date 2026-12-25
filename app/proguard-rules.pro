@@ -1,3 +1,6 @@
+# Self-use app: keep R8 code/resource shrinking for slim APKs, skip obfuscation for faster CI & readable stack traces
+-dontobfuscate
+
 # Kotlinx Serialization
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt

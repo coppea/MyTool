@@ -11,7 +11,7 @@ val versionCodeEnv = providers.environmentVariable("MYTOOL_VERSION_CODE").orNull
 val versionNameEnv = providers.environmentVariable("MYTOOL_VERSION_NAME").orNull?.takeIf { it.isNotBlank() } ?: "1.00"
 val versionTagEnv = providers.environmentVariable("MYTOOL_VERSION_TAG").orNull?.takeIf { it.isNotBlank() } ?: "V1.00"
 
-// R8 minification and resource shrinking are enabled by default for slim Release APKs.
+// R8 code and resource shrinking (proguard-android.txt + -dontobfuscate) are enabled by default for slim Release APKs.
 // Pass -PreleaseMinify=false (or toggle workflow_dispatch minify=false) for unshrunk builds.
 val enableReleaseMinify = providers.gradleProperty("releaseMinify").orElse("true").get().toBoolean()
 
@@ -28,6 +28,7 @@ val hasReleaseSigning = releaseKeystoreFile.exists() &&
 android {
     namespace = "cn.coppea.mytool"
     compileSdk = 36
+    testBuildType = "release"
 
     defaultConfig {
         applicationId = "cn.coppea.mytool"
@@ -59,7 +60,7 @@ android {
             isMinifyEnabled = enableReleaseMinify
             isShrinkResources = enableReleaseMinify
             proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
+                getDefaultProguardFile("proguard-android.txt"),
                 "proguard-rules.pro",
             )
             signingConfig = if (hasReleaseSigning) {
@@ -92,6 +93,16 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+val isCi = providers.environmentVariable("CI").orNull.equals("true", ignoreCase = true)
+
+androidComponents {
+    beforeVariants(selector().withBuildType("debug")) { variantBuilder ->
+        if (isCi) {
+            variantBuilder.enable = false
+        }
     }
 }
 

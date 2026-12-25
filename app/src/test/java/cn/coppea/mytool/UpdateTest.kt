@@ -48,7 +48,7 @@ class UpdateTest {
     fun parseUpdateMetaAndReleaseValidateMetadataAndAssetOrigin() {
         val digest = "a".repeat(64)
         val validBody = """
-            自动构建的签名 Release APK。<br/>build-sha: abcdef123456<br/><!-- update-meta:{"v":1,"versionCode":32,"tag":"V1.32","apk":"mytool-latest.apk","size":12345678,"sha256":"$digest","packageName":"cn.coppea.mytool","buildSha":"abcdef123456"} -->
+            自动构建的签名 Release APK。<br/>build-sha: abcdef123456<br/><!-- update-meta:{"v":1,"versionCode":32,"tag":"V1.32","apk":"mytool-V1.32.apk","size":12345678,"sha256":"$digest","packageName":"cn.coppea.mytool","buildSha":"abcdef123456"} -->
         """.trimIndent()
 
         val meta = UpdateLogic.parseUpdateMeta(validBody)
@@ -68,7 +68,7 @@ class UpdateTest {
               "published_at": "2026-12-25T12:00:00Z",
               "body": ${'"'}${validBody.replace("\"", "\\\"")}${'"'},
               "assets": [
-                {"name": "mytool-latest.apk", "url": "${UPDATE_ALLOWED_ASSET_PREFIX}releases/assets/42", "size": 999}
+                {"name": "mytool-V1.32.apk", "url": "${UPDATE_ALLOWED_ASSET_PREFIX}releases/assets/42", "size": 999}
               ]
             }
         """.trimIndent()
@@ -92,6 +92,20 @@ class UpdateTest {
         assertEquals(35, fallback.versionCode)
         assertEquals(4567L, fallback.size)
         assertEquals("", fallback.sha256)
+
+        // Legacy fallback when only mytool-latest.apk is present
+        val legacyJson = """
+            {
+              "tag_name": "V1.34",
+              "body": "legacy release",
+              "assets": [
+                {"name": "mytool-latest.apk", "url": "${UPDATE_ALLOWED_ASSET_PREFIX}releases/assets/55", "size": 3456}
+              ]
+            }
+        """.trimIndent()
+        val legacy = UpdateLogic.parseRelease(legacyJson)
+        assertEquals(34, legacy.versionCode)
+        assertEquals(3456L, legacy.size)
 
         // Reject untrusted asset host
         val evilJson = """

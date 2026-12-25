@@ -189,9 +189,10 @@ object UpdateLogic {
         if (tag.isEmpty()) {
             throw UpdateApiException("Release 缺少版本号标签")
         }
-        val asset = dto.assets.firstOrNull { it.name == UPDATE_APK_ASSET_NAME }
-            ?: dto.assets.firstOrNull { it.name == "mytool-$tag.apk" }
-            ?: throw UpdateApiException("最新 Release 里没有 $UPDATE_APK_ASSET_NAME")
+        val expectedAssetName = "mytool-$tag.apk"
+        val asset = dto.assets.firstOrNull { it.name == expectedAssetName }
+            ?: dto.assets.firstOrNull { it.name == UPDATE_APK_ASSET_NAME }
+            ?: throw UpdateApiException("最新 Release 里没有 $expectedAssetName")
 
         if (!isValidDownloadUrl(asset.url)) {
             throw UpdateApiException("Release 下载地址不在允许的仓库域名下")
