@@ -34,12 +34,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cn.coppea.mytool.core.ui.ClipboardHelper
-import cn.coppea.mytool.core.ui.MochiIconTile
 import cn.coppea.mytool.core.ui.MochiPalette
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
+import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiDialog
@@ -56,7 +56,6 @@ import ui.feice.mochi.effect.glass.mochiBackdropSource
 import ui.feice.mochi.effect.glass.rememberMochiBackdrop
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
-import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiBackButton
@@ -199,31 +198,42 @@ fun GhpicScreen(
                     return@MochiCompactTitleScaffold
                 }
 
-                MochiListSection {
-                    val busyLabel = state.uploadingLabel
-                    MochiListRow(
-                        title = if (busyLabel != null) "正在上传…" else "选择图片",
-                        subtitle = busyLabel ?: "${state.config.owner}/${state.config.repo} · ${state.config.normalizedDir.ifBlank { "/" }}",
-                        leadingStyle = MochiListLeadingStyle.Tile,
-                        leadingSize = 38.dp,
-                        leading = {
-                            MochiIconTile(
-                                iconName = "image-plus",
-                                tint = cs.primary,
+                val busyLabel = state.uploadingLabel
+                MochiButton(
+                    onClick = {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                    enabled = busyLabel == null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                ) {
+                    if (busyLabel != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MochiActivityIndicator(size = 18.dp, color = cs.onPrimary)
+                            Text(
+                                text = "上传中 · $busyLabel",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                        },
-                        loading = busyLabel != null,
-                        chevron = busyLabel == null,
-                        onClick = if (busyLabel == null) {
-                            {
-                                photoPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                    )
+                        }
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MochiLucideIcon("upload", size = 18.dp, tint = cs.onPrimary)
+                            Text("选择图片上传")
+                        }
+                    }
+                }
+
+                MochiListSection {
                     MochiListRow(
                         title = "原尺寸转 WebP",
                         subtitle = "GIF 自动跳过，不限体积",
