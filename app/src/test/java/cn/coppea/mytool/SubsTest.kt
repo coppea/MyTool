@@ -88,7 +88,7 @@ class SubsTest {
         assertEquals(30L, SubsCalculator.amortDays(items[2]))
         assertEquals(150.0, s.thisMonthExpense, 0.001)
         assertEquals(50.0, s.thisMonthIncome, 0.001)
-        assertTrue(s.yearlyNet < s.monthlyNet * 12.1)
+        assertEquals(SubsCalculator.round2(s.monthlyNet * 12.0), s.yearlyNet, 0.001)
     }
 
     @Test
