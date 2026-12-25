@@ -16,6 +16,8 @@ import cn.coppea.mytool.feature.bili.BiliScreen
 import cn.coppea.mytool.feature.bili.BiliSettingsScreen
 import cn.coppea.mytool.feature.ghpic.GhpicScreen
 import cn.coppea.mytool.feature.ghpic.GhpicSettingsScreen
+import cn.coppea.mytool.feature.gist.GistScreen
+import cn.coppea.mytool.feature.gist.GistSettingsScreen
 import cn.coppea.mytool.feature.home.HomeScreen
 import cn.coppea.mytool.feature.mail.MailScreen
 import cn.coppea.mytool.feature.mail.MailSettingsScreen
@@ -143,6 +145,15 @@ fun MyToolsApp(container: AppContainer) {
                                 nav.push(AppRoute.FeatureSettings(FeatureId.GHPIC.key))
                             },
                         )
+                        FeatureId.GIST -> GistScreen(
+                            store = container.gistStore,
+                            clipboardHelper = container.clipboardHelper,
+                            toast = toast,
+                            backTitle = backTitle,
+                            onOpenSettings = {
+                                nav.push(AppRoute.FeatureSettings(FeatureId.GIST.key))
+                            },
+                        )
                         FeatureId.MAIL -> MailScreen(
                             store = container.mailStore,
                             clipboardHelper = container.clipboardHelper,
@@ -194,6 +205,12 @@ fun MyToolsApp(container: AppContainer) {
                         )
                         FeatureId.GHPIC -> GhpicSettingsScreen(
                             store = container.ghpicStore,
+                            toast = toast,
+                            backTitle = backTitle,
+                            onSaved = { nav.pop() },
+                        )
+                        FeatureId.GIST -> GistSettingsScreen(
+                            store = container.gistStore,
                             toast = toast,
                             backTitle = backTitle,
                             onSaved = { nav.pop() },

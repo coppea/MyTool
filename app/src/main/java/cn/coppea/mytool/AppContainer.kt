@@ -13,6 +13,8 @@ import cn.coppea.mytool.feature.ghpic.GhpicClient
 import cn.coppea.mytool.feature.ghpic.GhpicImageProcessor
 import cn.coppea.mytool.feature.ghpic.GhpicStore
 import cn.coppea.mytool.feature.ghpic.SharedPrefsGhpicHistoryStorage
+import cn.coppea.mytool.feature.gist.GistClient
+import cn.coppea.mytool.feature.gist.GistStore
 import cn.coppea.mytool.feature.mail.MailClient
 import cn.coppea.mytool.feature.mail.MailStore
 import cn.coppea.mytool.feature.subs.SubsClient
@@ -56,6 +58,7 @@ class AppContainer(context: Context) {
         api = GhpicClient(httpClient),
         historyStorage = SharedPrefsGhpicHistoryStorage(appContext),
     )
+    val gistStore: GistStore = GistStore(secretStore, GistClient(httpClient))
     val mailStore: MailStore = MailStore(secretStore, MailClient(httpClient))
     val surlStore: SurlStore = SurlStore(secretStore, SurlClient(httpClient))
     val subsStore: SubsStore = SubsStore(secretStore, SubsClient(httpClient))
