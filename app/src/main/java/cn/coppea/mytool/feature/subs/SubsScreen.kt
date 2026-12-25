@@ -571,7 +571,7 @@ private fun SubsDetailBody(
             if (!item.once || amort != null) {
                 MochiListRow(
                     title = if (item.once) "摊销月均" else "折合月均",
-                    subtitle = if (item.once && amort != null) "${item.startAt} 至 ${item.nextAt}（共 $amort 天）" else null,
+                    subtitle = if (item.once && amort != null) "按 $amort 天摊销" else null,
                     leading = { MochiLucideIcon("calculator", size = 18.dp, tint = accent) },
                     trailing = { DetailValueText("${SubsCalculator.fmtMoney(SubsCalculator.monthlyAmount(item))}/月") },
                 )
@@ -583,6 +583,13 @@ private fun SubsDetailBody(
             header = "时间与续期",
             colors = detailListColors,
         ) {
+            if (item.once && item.startAt.isNotBlank()) {
+                MochiListRow(
+                    title = "开始日期",
+                    leading = { MochiLucideIcon("calendar", size = 18.dp, tint = accent) },
+                    trailing = { DetailValueText(item.startAt) },
+                )
+            }
             MochiListRow(
                 title = if (item.once) "到期日期" else "下次日期",
                 subtitle = hint.ifBlank { null },
