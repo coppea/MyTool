@@ -1,10 +1,16 @@
 package cn.coppea.mytool.feature.surl
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -15,12 +21,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cn.coppea.mytool.core.ui.ClipboardHelper
 import java.time.Instant
@@ -45,12 +56,14 @@ import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
+import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.list.MochiSwipeAction
 import ui.feice.mochi.list.MochiSwipeRow
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiCompactTitleScaffold
+import ui.feice.mochi.shape.MochiCapsule
 import ui.feice.mochi.theme.MochiTheme
 
 private val IosDestructiveRed = Color(0xFFFF3B30)
@@ -276,6 +289,10 @@ fun SurlScreen(
                 else -> {
                     filteredItems.forEach { link ->
                         val shortUrl = state.config.shortUrlOf(link.slug)
+                        val accent = Color(SurlVisuals.PALETTE_ARGB[SurlVisuals.colorIndexFor(link)])
+                        val iconName = SurlVisuals.iconForUrl(link.url)
+                        val dateText = formatShortDate(link.createdAt)
+                        val subtitleText = if (dateText.isNotEmpty()) "$dateText · ${link.url}" else link.url
                         val deleteAction = MochiSwipeAction(
                             label = "删除",
                             color = IosDestructiveRed,
@@ -284,9 +301,12 @@ fun SurlScreen(
                         )
                         MochiSwipeRow(actions = listOf(deleteAction)) {
                             MochiListRow(
-                                title = link.note.ifBlank { link.slug },
-                                subtitle = link.url,
-                                value = if (link.note.isNotBlank()) link.slug else formatShortDate(link.createdAt),
+                                title = SurlVisuals.displayTitle(link),
+                                subtitle = subtitleText,
+                                leadingStyle = MochiListLeadingStyle.Tile,
+                                leadingSize = 36.dp,
+                                leading = { SurlIconTile(iconName = iconName, accent = accent) },
+                                trailing = { SurlSlugCapsule(slug = link.slug, accent = accent) },
                                 onClick = {
                                     if (shortUrl.isNotBlank()) {
                                         clipboardHelper.copy("short_url", shortUrl)
@@ -330,6 +350,63 @@ fun SurlScreen(
             },
         ),
     )
+}
+
+@Composable
+private fun SurlIconTile(
+    iconName: String,
+    accent: Color,
+) {
+    val isDark = MochiTheme.colorScheme.isDark
+    val shape = RoundedCornerShape(10.dp)
+    val bg = accent.copy(alpha = if (isDark) 0.22f else 0.13f)
+    val borderColor = accent.copy(alpha = if (isDark) 0.34f else 0.22f)
+
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(shape)
+            .background(bg)
+            .border(0.75.dp, borderColor, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        MochiLucideIcon(
+            name = iconName,
+            size = 18.dp,
+            tint = accent,
+        )
+    }
+}
+
+@Composable
+private fun SurlSlugCapsule(
+    slug: String,
+    accent: Color,
+) {
+    val isDark = MochiTheme.colorScheme.isDark
+    val bg = accent.copy(alpha = if (isDark) 0.22f else 0.12f)
+    val borderColor = accent.copy(alpha = if (isDark) 0.36f else 0.24f)
+
+    Box(
+        modifier = Modifier
+            .widthIn(max = 128.dp)
+            .clip(MochiCapsule)
+            .background(bg)
+            .border(0.75.dp, borderColor, MochiCapsule)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "/$slug",
+            style = MochiTheme.textStyles.footnote.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace,
+            ),
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 private val ShortDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd")

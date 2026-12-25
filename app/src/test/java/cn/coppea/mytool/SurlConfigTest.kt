@@ -126,4 +126,28 @@ class SurlConfigTest {
         assertEquals("xyz234", created.slug)
         assertEquals(1766644900000L, created.createdAt)
     }
+
+    @Test
+    fun visualsExtractHostInferIconAndAssignStableColor() {
+        assertEquals("github.com", SurlVisuals.extractHost("https://www.GitHub.com/coppea/MyTool"))
+        assertEquals("", SurlVisuals.extractHost("not a valid url"))
+
+        val withNote = SurlLink(slug = "s1", url = "https://github.com/a", note = "我的仓库")
+        val noNote = SurlLink(slug = "s2", url = "https://github.com/b", note = "")
+        val badUrl = SurlLink(slug = "s3", url = "invalid", note = "")
+        assertEquals("我的仓库", SurlVisuals.displayTitle(withNote))
+        assertEquals("github.com", SurlVisuals.displayTitle(noNote))
+        assertEquals("s3", SurlVisuals.displayTitle(badUrl))
+
+        assertEquals("code", SurlVisuals.iconForUrl("https://github.com/coppea/MyTool"))
+        assertEquals("tv", SurlVisuals.iconForUrl("https://www.bilibili.com/video/BV1"))
+        assertEquals("cloud", SurlVisuals.iconForUrl("https://pan.baidu.com/s/123"))
+        assertEquals("file-text", SurlVisuals.iconForUrl("https://www.notion.so/page"))
+        assertEquals("link-2", SurlVisuals.iconForUrl("https://example.com/foo"))
+
+        val idx1 = SurlVisuals.colorIndexFor(withNote)
+        val idx2 = SurlVisuals.colorIndexFor(noNote)
+        assertEquals(idx1, idx2)
+        assertTrue(idx1 in SurlVisuals.PALETTE_ARGB.indices)
+    }
 }
