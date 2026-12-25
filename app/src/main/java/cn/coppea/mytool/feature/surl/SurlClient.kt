@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 interface SurlApi {
     suspend fun createShort(config: SurlConfig, url: String, slug: String = "", note: String = ""): SurlLink
     suspend fun listShort(config: SurlConfig, limit: Int = 50, cursor: String? = null): SurlListResponse
+    suspend fun updateShort(config: SurlConfig, slug: String, url: String, note: String = ""): SurlLink
     suspend fun deleteShort(config: SurlConfig, slug: String)
 }
 
@@ -67,6 +68,22 @@ class SurlClient(
         }
     }
 
+    override suspend fun updateShort(
+        config: SurlConfig,
+        slug: String,
+        url: String,
+        note: String,
+    ): SurlLink {
+        val payload = surlJson.encodeToString(SurlUpdateRequest(url = url, note = note))
+        val encodedSlug = URLEncoder.encode(slug, "UTF-8").replace("+", "%20")
+        val res = execute(config, path = "/api/links/$encodedSlug", method = "PATCH", jsonBody = payload)
+        return try {
+            parseLink(res.body)
+        } catch (_: Exception) {
+            throw SurlApiException("响应解析失败（HTTP ${res.status}, ${res.contentType.ifBlank { "unknown" }}）")
+        }
+    }
+
     override suspend fun deleteShort(config: SurlConfig, slug: String) {
         val encodedSlug = URLEncoder.encode(slug, "UTF-8").replace("+", "%20")
         execute(config, path = "/api/links/$encodedSlug", method = "DELETE")
@@ -94,6 +111,7 @@ class SurlClient(
 
         when (method) {
             "POST" -> reqBuilder.post((jsonBody ?: "{}").toRequestBody(JSON_MEDIA_TYPE))
+            "PATCH" -> reqBuilder.patch((jsonBody ?: "{}").toRequestBody(JSON_MEDIA_TYPE))
             "DELETE" -> reqBuilder.delete()
             else -> reqBuilder.get()
         }

@@ -30,6 +30,12 @@ data class SurlCreateRequest(
 )
 
 @Serializable
+data class SurlUpdateRequest(
+    val url: String,
+    val note: String = "",
+)
+
+@Serializable
 data class SurlErrorEnvelope(
     val error: SurlErrorBody? = null,
 )
@@ -69,6 +75,7 @@ data class SurlUiState(
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val creating: Boolean = false,
+    val updating: Boolean = false,
     val listError: String? = null,
     val lastCreated: SurlLink? = null,
 )

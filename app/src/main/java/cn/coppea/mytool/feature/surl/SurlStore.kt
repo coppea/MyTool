@@ -165,6 +165,56 @@ class SurlStore(
         }
     }
 
+    suspend fun update(slug: String, rawUrl: String, rawNote: String): Result<SurlLink> {
+        val cfg = _state.value.config
+        if (!cfg.isReady) {
+            return Result.failure(IllegalStateException("请先在设置中配置服务地址和 Token"))
+        }
+        val url = rawUrl.trim()
+        if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("请输入以 http:// 或 https:// 开头的链接"))
+        }
+        val note = rawNote.trim()
+
+        _state.update { it.copy(updating = true) }
+        return try {
+            val updated = api.updateShort(cfg, slug = slug, url = url, note = note)
+            _state.update { st ->
+                st.copy(
+                    updating = false,
+                    items = st.items.map { if (it.slug == updated.slug) updated else it },
+                )
+            }
+            Result.success(updated)
+        } catch (e: SurlApiException) {
+            val friendly = when (e.status) {
+                404 -> {
+                    _state.update { st ->
+                        st.copy(
+                            updating = false,
+                            items = st.items.filterNot { it.slug == slug },
+                        )
+                    }
+                    SurlApiException("短链不存在或已被删除", code = e.code, status = e.status)
+                }
+
+                405 -> {
+                    _state.update { it.copy(updating = false) }
+                    SurlApiException("当前短链后端暂不支持编辑，请先更新服务端", code = e.code, status = e.status)
+                }
+
+                else -> {
+                    _state.update { it.copy(updating = false) }
+                    e
+                }
+            }
+            Result.failure(friendly)
+        } catch (e: Exception) {
+            _state.update { it.copy(updating = false) }
+            Result.failure(e)
+        }
+    }
+
     suspend fun delete(slug: String): Result<Unit> {
         val cfg = _state.value.config
         if (!cfg.isReady) {

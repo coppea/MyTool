@@ -72,11 +72,16 @@ fun SurlScreen(
     val state by store.state.collectAsState()
     val scope = rememberCoroutineScope()
     val createSheet = rememberMochiSheetState()
+    val editSheet = rememberMochiSheetState()
 
     var urlInput by rememberSaveable { mutableStateOf("") }
     var slugInput by rememberSaveable { mutableStateOf("") }
     var noteInput by rememberSaveable { mutableStateOf("") }
     var formError by remember { mutableStateOf<String?>(null) }
+    var editingLink by remember { mutableStateOf<SurlLink?>(null) }
+    var editUrlInput by rememberSaveable { mutableStateOf("") }
+    var editNoteInput by rememberSaveable { mutableStateOf("") }
+    var editFormError by remember { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<SurlLink?>(null) }
 
@@ -102,7 +107,8 @@ fun SurlScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .mochiSheetBackdrop(createSheet),
+            .mochiSheetBackdrop(createSheet)
+            .mochiSheetBackdrop(editSheet),
     ) {
         MochiCompactTitleScaffold(
             title = "短链",
@@ -175,7 +181,7 @@ fun SurlScreen(
 
             MochiListSection(
                 header = if (state.items.isNotEmpty()) "历史记录（${filteredItems.size}）" else "历史记录",
-                footer = if (filteredItems.isNotEmpty()) "点击条目复制短链，左滑可删除。" else null,
+                footer = if (filteredItems.isNotEmpty()) "点击条目复制短链，左滑可编辑或删除。" else null,
             ) {
                 when {
                     state.loading && state.items.isEmpty() -> {
@@ -203,16 +209,29 @@ fun SurlScreen(
 
                     else -> {
                         val cs = MochiTheme.colorScheme
+                        val blue = MochiPalette.Blue.resolve(cs.isDark)
                         val red = MochiPalette.Red.resolve(cs.isDark)
                         filteredItems.forEach { link ->
                             val shortUrl = state.config.shortUrlOf(link.slug)
+                            val editAction = MochiSwipeAction(
+                                label = "编辑",
+                                color = blue,
+                                onClick = {
+                                    editingLink = link
+                                    editUrlInput = link.url
+                                    editNoteInput = link.note
+                                    editFormError = null
+                                    editSheet.show()
+                                },
+                                icon = { tint -> MochiLucideIcon("pencil", size = 18.dp, tint = tint) },
+                            )
                             val deleteAction = MochiSwipeAction(
                                 label = "删除",
                                 color = red,
                                 onClick = { pendingDelete = link },
                                 icon = { tint -> MochiLucideIcon("trash-2", size = 18.dp, tint = tint) },
                             )
-                            MochiSwipeRow(actions = listOf(deleteAction)) {
+                            MochiSwipeRow(actions = listOf(editAction, deleteAction)) {
                                 MochiListRow(
                                     title = SurlVisuals.displayTitle(link),
                                     subtitle = SurlVisuals.compactUrl(link.url),
@@ -350,6 +369,125 @@ fun SurlScreen(
                             }
                         } else {
                             Text("生成并复制")
+                        }
+                    }
+                }
+            }
+        }
+
+        val editing = editingLink
+        MochiSheet(state = editSheet) {
+            if (editing != null) {
+                val cs = MochiTheme.colorScheme
+                val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
+                val sheetListColors = MochiListDefaults.colors(container = cardBg)
+                val hasChanges = editUrlInput.trim() != editing.url || editNoteInput.trim() != editing.note
+
+                MochiSheetHeader(
+                    title = "编辑短链",
+                    actions = {
+                        MochiBarIconButton(
+                            onClick = { editSheet.hide() },
+                            modifier = Modifier.semantics { contentDescription = "关闭" },
+                        ) {
+                            MochiLucideIcon("x")
+                        }
+                    },
+                )
+                MochiSheetContent {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.padding(bottom = 16.dp),
+                    ) {
+                        MochiTextField(
+                            value = editUrlInput,
+                            onValueChange = {
+                                editUrlInput = it
+                                editFormError = null
+                            },
+                            placeholder = "输入或粘贴 https:// 长链接",
+                            error = editFormError,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                imeAction = ImeAction.Done,
+                            ),
+                            trailing = {
+                                MochiIconButton(
+                                    onClick = {
+                                        val pasted = clipboardHelper.readText()?.trim().orEmpty()
+                                        if (pasted.isNotEmpty()) {
+                                            editUrlInput = pasted
+                                            editFormError = null
+                                        } else {
+                                            toast.show("剪贴板为空")
+                                        }
+                                    },
+                                    style = MochiButtonStyle.Tonal,
+                                    size = MochiTextFieldDefaults.TrailingButtonSize,
+                                    modifier = Modifier.semantics { contentDescription = "粘贴链接" },
+                                ) {
+                                    MochiLucideIcon("clipboard", size = 18.dp)
+                                }
+                            },
+                        )
+
+                        MochiListSection(
+                            header = "短链信息",
+                            colors = sheetListColors,
+                        ) {
+                            MochiListRow(
+                                title = "短码",
+                                subtitle = "创建后不可修改",
+                                trailing = {
+                                    MochiPill(
+                                        text = "/${editing.slug}",
+                                        tint = cs.primary,
+                                        maxWidth = 148.dp,
+                                    )
+                                },
+                            )
+                            MochiListTextFieldRow(
+                                label = "备注",
+                                value = editNoteInput,
+                                onValueChange = {
+                                    editNoteInput = it
+                                    editFormError = null
+                                },
+                                placeholder = "方便日后检索",
+                            )
+                        }
+
+                        MochiButton(
+                            onClick = {
+                                if (state.updating || !hasChanges) return@MochiButton
+                                scope.launch {
+                                    val result = store.update(editing.slug, editUrlInput, editNoteInput)
+                                    result.onSuccess { updated ->
+                                        editFormError = null
+                                        editSheet.hide()
+                                        toast.show("已更新", subtitle = "/${updated.slug}")
+                                    }.onFailure { err ->
+                                        if (err is SurlApiException && err.status == 404) {
+                                            editFormError = null
+                                            editSheet.hide()
+                                            toast.show("更新失败", subtitle = err.message)
+                                        } else {
+                                            editFormError = err.message ?: "保存失败"
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !state.updating && editUrlInput.isNotBlank() && hasChanges,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (state.updating) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MochiActivityIndicator(size = 18.dp, color = cs.onPrimary)
+                                    Text("正在保存…")
+                                }
+                            } else {
+                                Text("保存修改")
+                            }
                         }
                     }
                 }

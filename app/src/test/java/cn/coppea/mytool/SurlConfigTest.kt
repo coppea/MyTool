@@ -35,6 +35,7 @@ class SurlConfigTest {
 
     private class FakeSurlApi : SurlApi {
         val items = mutableListOf<SurlLink>()
+        var supportUpdate = true
 
         override suspend fun createShort(config: SurlConfig, url: String, slug: String, note: String): SurlLink {
             if (slug == "taken") {
@@ -47,6 +48,20 @@ class SurlConfigTest {
 
         override suspend fun listShort(config: SurlConfig, limit: Int, cursor: String?): SurlListResponse =
             SurlListResponse(items = items.toList(), nextCursor = null)
+
+        override suspend fun updateShort(config: SurlConfig, slug: String, url: String, note: String): SurlLink {
+            if (!supportUpdate) {
+                throw SurlApiException("method not allowed", code = "method_not_allowed", status = 405)
+            }
+            val idx = items.indexOfFirst { it.slug == slug }
+            if (idx < 0) {
+                throw SurlApiException("not found", code = "not_found", status = 404)
+            }
+            val existing = items[idx]
+            val updated = existing.copy(url = url, note = note)
+            items[idx] = updated
+            return updated
+        }
 
         override suspend fun deleteShort(config: SurlConfig, slug: String) {
             items.removeAll { it.slug == slug }
@@ -97,6 +112,55 @@ class SurlConfigTest {
         // Clear wipes config
         assertTrue(reloaded.clearConfig().isSuccess)
         assertFalse(reloaded.state.value.config.isReady)
+    }
+
+    @Test
+    fun storeUpdatesLinksInPlaceAndHandlesErrors() = runTest {
+        val secrets = EncryptingSecretStore(TestCrypto(), MemoryBackend())
+        val api = FakeSurlApi()
+        val store = SurlStore(secrets, api)
+        assertTrue(store.saveConfig("https://example.com", "secret-token").isSuccess)
+
+        val first = store.create("https://example.com/1", "s1", "第一条").getOrThrow()
+        val second = store.create("https://example.com/2", "s2", "第二条").getOrThrow()
+        // Prepend order: [s2, s1]
+        assertEquals(listOf("s2", "s1"), store.state.value.items.map { it.slug })
+
+        // Update second item in list (s1), keeping order and createdAt unchanged
+        val updated = store.update("s1", "  https://example.com/1-new  ", "  新备注  ").getOrThrow()
+        assertEquals("s1", updated.slug)
+        assertEquals("https://example.com/1-new", updated.url)
+        assertEquals("新备注", updated.note)
+        assertEquals(first.createdAt, updated.createdAt)
+        assertEquals(listOf("s2", "s1"), store.state.value.items.map { it.slug })
+        assertEquals(updated, store.state.value.items[1])
+        assertEquals(second, store.state.value.items[0])
+        assertFalse(store.state.value.updating)
+
+        // Clearing note works
+        val cleared = store.update("s1", "https://example.com/1-new", "   ").getOrThrow()
+        assertEquals("", cleared.note)
+
+        // Invalid URL is rejected locally
+        val badUrl = store.update("s1", "ftp://example.com", "x")
+        assertTrue(badUrl.isFailure)
+        assertTrue(badUrl.exceptionOrNull()!!.message!!.contains("http://"))
+
+        // 404 removes stale item from local state
+        api.items.removeAll { it.slug == "s2" }
+        val missing = store.update("s2", "https://example.com/2-new", "x")
+        assertTrue(missing.isFailure)
+        assertTrue(missing.exceptionOrNull()!!.message!!.contains("不存在或已被删除"))
+        assertEquals(listOf("s1"), store.state.value.items.map { it.slug })
+        assertFalse(store.state.value.updating)
+
+        // 405 shows friendly backend upgrade message and preserves list
+        api.supportUpdate = false
+        val unsupported = store.update("s1", "https://example.com/1-v2", "x")
+        assertTrue(unsupported.isFailure)
+        assertTrue(unsupported.exceptionOrNull()!!.message!!.contains("暂不支持编辑"))
+        assertEquals(listOf("s1"), store.state.value.items.map { it.slug })
+        assertFalse(store.state.value.updating)
     }
 
     @Test
