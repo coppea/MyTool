@@ -394,7 +394,7 @@ private fun SubsAvatarBadge(item: SubsItem) {
             lines.forEach { line ->
                 Text(
                     text = line,
-                    style = MochiTheme.textStyles.caption.copy(
+                    style = MochiTheme.textStyles.footnote.copy(
                         fontSize = if (lines.size > 1) 10.sp else 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         lineHeight = if (lines.size > 1) 11.sp else 13.sp,
