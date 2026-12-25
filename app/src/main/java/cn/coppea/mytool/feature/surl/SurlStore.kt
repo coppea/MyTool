@@ -184,6 +184,6 @@ class SurlStore(
     private companion object {
         const val KEY_BASE = "base"
         const val KEY_TOKEN = "api_token"
-        const val PAGE_SIZE = 50
+        const val PAGE_SIZE = 100
     }
 }

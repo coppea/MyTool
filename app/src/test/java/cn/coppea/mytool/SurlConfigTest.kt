@@ -105,20 +105,28 @@ class SurlConfigTest {
             {
               "items": [
                 {"slug": "abc234", "url": "https://example.com/a", "note": "demo", "created_at": 1766644800000},
-                {"slug": "def567", "url": "https://example.com/b", "note": null, "created_at": 1766644700000},
-                {"slug": "ghi789", "url": "https://example.com/c", "created_at": 1766644600000}
+                {"slug": "def567", "url": "https://example.com/b", "note": null, "created_at": 1766644700000.5},
+                {"slug": "ghi789", "url": "https://example.com/c", "created_at": "2026-12-25T06:00:00Z"},
+                {"slug": "jkl012", "url": "https://example.com/d"},
+                {"slug": "", "url": "https://example.com/broken"},
+                {"note": "missing slug and url"}
               ],
-              "next_cursor": null
+              "next_cursor": ""
             }
         """.trimIndent()
 
         val list = SurlClient.parseListResponse(listPayload)
-        assertEquals(3, list.items.size)
+        assertEquals(4, list.items.size)
         assertEquals(1766644800000L, list.items[0].createdAt)
         assertEquals("demo", list.items[0].note)
         assertEquals("", list.items[1].note)
-        assertEquals("", list.items[2].note)
+        assertEquals(1766644700000L, list.items[1].createdAt)
+        assertTrue(list.items[2].createdAt > 0L)
+        assertEquals(0L, list.items[3].createdAt)
         assertEquals(null, list.nextCursor)
+
+        val pagedPayload = """{"items":[],"next_cursor":"eyJsYXN0IjoibF9zMDAxIn0"}"""
+        assertEquals("eyJsYXN0IjoibF9zMDAxIn0", SurlClient.parseListResponse(pagedPayload).nextCursor)
 
         val createdPayload = """
             {"slug":"xyz234","url":"https://example.com/new","note":"","created_at":1766644900000}
@@ -126,5 +134,12 @@ class SurlConfigTest {
         val created = SurlClient.parseLink(createdPayload)
         assertEquals("xyz234", created.slug)
         assertEquals(1766644900000L, created.createdAt)
+
+        try {
+            SurlClient.parseListResponse("<!DOCTYPE html><html>challenge</html>")
+            org.junit.Assert.fail("Expected parse failure on HTML payload")
+        } catch (_: Exception) {
+            // Expected
+        }
     }
 }
