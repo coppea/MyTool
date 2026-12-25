@@ -42,6 +42,8 @@ data class MailItem(
     val selfCount: Int = 0,
     val botCount: Int = 0,
     val cooldownCount: Int = 0,
+    val url: String = "",
+    val html: String = "",
 )
 
 @Serializable

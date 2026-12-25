@@ -595,27 +595,38 @@ fun MailScreen(
                         if (item.createdAt > 0L) DetailValueRow("创建时间", MailValidator.formatTime(item.createdAt))
                     }
 
-                    // Session pixel snippet section (if created in this app session)
-                    if (artifact != null) {
+                    // Pixel snippet section (prefers in-session create artifact, falls back to list API url/html)
+                    val pixelUrl = artifact?.url?.takeIf { it.isNotBlank() } ?: item.url
+                    val pixelHtml = artifact?.html?.takeIf { it.isNotBlank() }
+                        ?: item.html.ifBlank {
+                            if (pixelUrl.isNotBlank()) {
+                                "<img src=\"$pixelUrl\" alt=\"\" style=\"vertical-align:bottom;max-width:1px;\">"
+                            } else {
+                                ""
+                            }
+                        }
+                    if (pixelUrl.isNotBlank()) {
                         MochiListSection(header = "像素代码", colors = sheetListColors) {
                             MochiListRow(
                                 title = "复制像素链接",
-                                subtitle = artifact.url,
+                                subtitle = pixelUrl,
                                 trailing = { MochiLucideIcon("copy", size = 18.dp, tint = cs.primary) },
                                 onClick = {
-                                    clipboardHelper.copy("mail_pixel_url", artifact.url)
+                                    clipboardHelper.copy("mail_pixel_url", pixelUrl)
                                     toast.show("已复制像素链接")
                                 },
                             )
-                            MochiListRow(
-                                title = "复制 HTML 代码",
-                                subtitle = artifact.html,
-                                trailing = { MochiLucideIcon("code", size = 18.dp, tint = cs.primary) },
-                                onClick = {
-                                    clipboardHelper.copy("mail_pixel_html", artifact.html)
-                                    toast.show("已复制 HTML 代码")
-                                },
-                            )
+                            if (pixelHtml.isNotBlank()) {
+                                MochiListRow(
+                                    title = "复制 HTML 代码",
+                                    subtitle = pixelHtml,
+                                    trailing = { MochiLucideIcon("code", size = 18.dp, tint = cs.primary) },
+                                    onClick = {
+                                        clipboardHelper.copy("mail_pixel_html", pixelHtml)
+                                        toast.show("已复制 HTML 代码")
+                                    },
+                                )
+                            }
                         }
                     }
 

@@ -65,15 +65,20 @@ class MailTest {
             """
             {
               "items": [
-                {"id":"aB3xK9mN2p","to":"boss@example.com","subject":"方案","status":"opened","opened":true,"openCount":2,"firstGeo":"山东"}
+                {"id":"aB3xK9mN2p","to":"boss@example.com","subject":"方案","status":"opened","opened":true,"openCount":2,"firstGeo":"山东","url":"https://example.com/i/aB3xK9mN2p.gif","html":"<img src=\"https://example.com/i/aB3xK9mN2p.gif\" alt=\"\">"},
+                {"id":"legacyItem","to":"old@example.com","status":"waiting"}
               ],
-              "total": 1
+              "total": 2
             }
             """.trimIndent(),
         )
-        assertEquals(1, list.total)
+        assertEquals(2, list.total)
         assertEquals("aB3xK9mN2p", list.items.first().id)
         assertEquals("山东", list.items.first().firstGeo)
+        assertEquals("https://example.com/i/aB3xK9mN2p.gif", list.items.first().url)
+        assertTrue(list.items.first().html.contains("aB3xK9mN2p.gif"))
+        assertEquals("", list.items[1].url)
+        assertEquals("", list.items[1].html)
 
         val created = MailClient.parseCreateResponse(
             """{"id":"aB3xK9mN2p","to":"boss@example.com","sameOffice":true,"cooldownSec":60,"url":"https://example.com/i/aB3xK9mN2p.gif","html":"<img src=\"x\">"}""",
