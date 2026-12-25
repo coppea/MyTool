@@ -39,6 +39,12 @@ enum class SubsUnit(val wire: String, val label: String, val approxDays: Double)
 }
 
 @Serializable
+data class SubsField(
+    val k: String,
+    val v: String,
+)
+
+@Serializable
 data class SubsItem(
     val id: String,
     val name: String,
@@ -50,7 +56,7 @@ data class SubsItem(
     val once: Boolean = false,
     val startAt: String = "",
     val nextAt: String,
-    val note: String = "",
+    val fields: List<SubsField> = emptyList(),
     val avatar: String = "",
     val color: String = "",
     val rateFrom: String = "",

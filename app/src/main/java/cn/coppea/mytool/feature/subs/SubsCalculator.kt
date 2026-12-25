@@ -20,17 +20,6 @@ data class SubsStatus(
     val tone: SubsStatusTone,
 )
 
-data class SubsNoteUrlMatch(
-    val url: String,
-    val start: Int,
-    val endExclusive: Int,
-)
-
-data class SubsNoteContact(
-    val label: String,
-    val value: String,
-)
-
 data class SubsSummary(
     val monthlyExpense: Double,
     val monthlyIncome: Double,
@@ -44,6 +33,9 @@ data class SubsSummary(
 
 object SubsCalculator {
     const val DEFAULT_LEAD_DAYS = 7
+    const val MAX_FIELDS = 10
+    const val MAX_FIELD_KEY = 20
+    const val MAX_FIELD_VAL = 200
 
     val PALETTE: List<String> = listOf(
         "#e67700",
@@ -59,13 +51,7 @@ object SubsCalculator {
     private val DAY_RE = Regex("^(\\d{4})-(\\d{2})-(\\d{2})$")
     private val COLOR_RE = Regex("^#[0-9a-f]{6}$", RegexOption.IGNORE_CASE)
     private val CTRL_RE = Regex("[\\x00-\\x1f\\x7f]")
-    private val NOTE_CTRL_RE = Regex("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]")
-    private val URL_RE = Regex("https?://[^\\s\\u3000<>\"'\\])]+", RegexOption.IGNORE_CASE)
-    private val WECHAT_RE = Regex("(?:微信号|微信|vx|wechat)\\s*[:：\\s]\\s*([^\\s]+)", RegexOption.IGNORE_CASE)
-    private val XIANYU_RE = Regex("闲鱼\\s*[:：\\s]\\s*([^\\r\\n]+)")
-    private val TG_HANDLE_RE = Regex("(?:^|[\\s:：])(@[A-Za-z0-9_]{3,})")
-    private val QQ_RE = Regex("(?:QQ号|QQ)\\s*[:：\\s]\\s*([0-9]{5,12})", RegexOption.IGNORE_CASE)
-    private val TRAILING_URL_PUNCT = setOf(',', '.', ';', '，', '。', '；')
+    private val URL_SCHEME_RE = Regex("^https?://", RegexOption.IGNORE_CASE)
     private val YMD_FORMATTER: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 
     fun parseYmd(raw: String?): LocalDate? {
@@ -295,52 +281,23 @@ object SubsCalculator {
         return SubsUnit.entries.indexOf(SubsUnit.fromWire(existingUnit)).coerceAtLeast(0)
     }
 
-    fun findUrlMatches(note: String): List<SubsNoteUrlMatch> {
-        val out = mutableListOf<SubsNoteUrlMatch>()
-        for (match in URL_RE.findAll(note)) {
-            val start = match.range.first
-            var endExclusive = match.range.last + 1
-            while (endExclusive > start && note[endExclusive - 1] in TRAILING_URL_PUNCT) {
-                endExclusive -= 1
-            }
-            if (endExclusive > start) {
-                val url = note.substring(start, endExclusive)
-                if (url.isNotBlank()) {
-                    out.add(SubsNoteUrlMatch(url = url, start = start, endExclusive = endExclusive))
-                }
-            }
-        }
-        return out
+    fun isHttpUrl(value: String): Boolean {
+        val s = value.trim()
+        val schemeEnd = s.indexOf("://")
+        return URL_SCHEME_RE.containsMatchIn(s) &&
+            schemeEnd >= 0 &&
+            s.length > schemeEnd + 3 &&
+            s.none { it.isWhitespace() }
     }
 
-    fun extractUrls(note: String): List<String> =
-        findUrlMatches(note).map { it.url }.distinct()
-
-    fun extractContacts(note: String): List<SubsNoteContact> {
-        val out = mutableListOf<SubsNoteContact>()
-        val patterns = listOf(
-            "微信" to WECHAT_RE,
-            "闲鱼" to XIANYU_RE,
-            "TG" to TG_HANDLE_RE,
-            "QQ" to QQ_RE,
-        )
-        for (line in note.lineSequence()) {
-            val trimmedLine = line.trim()
-            if (trimmedLine.isEmpty()) continue
-            for ((label, regex) in patterns) {
-                for (match in regex.findAll(trimmedLine)) {
-                    val value = match.groupValues[1].trim()
-                    if (
-                        value.isNotEmpty() &&
-                        !value.startsWith("http://", ignoreCase = true) &&
-                        !value.startsWith("https://", ignoreCase = true)
-                    ) {
-                        out.add(SubsNoteContact(label = label, value = value))
-                    }
-                }
-            }
-        }
-        return out.distinctBy { it.value }
+    fun displayUrlLabel(url: String): String {
+        val stripped = url.trim()
+            .replace(URL_SCHEME_RE, "")
+            .removePrefix("www.")
+            .trimEnd('/')
+        if (stripped.length <= 24) return stripped
+        val host = stripped.substringBefore('/').substringBefore('?').substringBefore('#')
+        return if (host.isNotBlank()) host else "${stripped.take(24)}…"
     }
 
     fun resolveColorHex(item: SubsItem): String {
@@ -425,9 +382,19 @@ object SubsCalculator {
             autoRenew = item.autoRenew
         }
 
-        val note = item.note.trim()
-        if (note.length > 200 || NOTE_CTRL_RE.containsMatchIn(note)) {
-            return Result.failure(IllegalArgumentException("备注最多 200 字且不能含控制字符"))
+        if (item.fields.size > MAX_FIELDS) {
+            return Result.failure(IllegalArgumentException("自定义字段最多 $MAX_FIELDS 项"))
+        }
+        val normalizedFields = item.fields.map { field ->
+            val k = field.k.trim()
+            val v = field.v.trim()
+            if (k.isEmpty() || k.length > MAX_FIELD_KEY || CTRL_RE.containsMatchIn(k)) {
+                return Result.failure(IllegalArgumentException("字段名需为 1–$MAX_FIELD_KEY 字且不含控制字符"))
+            }
+            if (v.isEmpty() || v.length > MAX_FIELD_VAL || CTRL_RE.containsMatchIn(v)) {
+                return Result.failure(IllegalArgumentException("字段内容需为 1–$MAX_FIELD_VAL 字且不含控制字符"))
+            }
+            SubsField(k = k, v = v)
         }
 
         val avatar = item.avatar.replace(Regex("[\\r\\n\\t]"), " ").trim()
@@ -462,7 +429,7 @@ object SubsCalculator {
                 once = item.once,
                 startAt = startAt,
                 nextAt = formatYmd(nextAt),
-                note = note,
+                fields = normalizedFields,
                 avatar = avatar,
                 color = color,
                 rateFrom = rateFrom,

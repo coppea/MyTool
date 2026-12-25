@@ -15,10 +15,10 @@ object SubsCalendarHelper {
         val beginMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val endMillis = date.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val title = "${item.name} ${SubsCalculator.amountText(item)}"
-        val descParts = listOfNotNull(
-            SubsCalculator.periodLabel(item),
-            item.note.takeIf { it.isNotBlank() },
-        )
+        val descParts = buildList {
+            add(SubsCalculator.periodLabel(item))
+            item.fields.forEach { add("${it.k}: ${it.v}") }
+        }
 
         val intent = Intent(Intent.ACTION_INSERT).apply {
             data = CalendarContract.Events.CONTENT_URI

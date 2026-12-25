@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -30,13 +29,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.coppea.mytool.core.ui.ClipboardHelper
@@ -359,13 +353,9 @@ fun SubsScreen(
                                 toast.show("未能打开链接，已复制")
                             }
                         },
-                        onCopyContact = { contact ->
-                            clipboardHelper.copy("subs_contact", contact.value)
-                            toast.show("已复制${contact.label}", subtitle = contact.value)
-                        },
-                        onCopyNote = { text ->
-                            clipboardHelper.copy("subs_note", text)
-                            toast.show("已复制备注")
+                        onCopyField = { field ->
+                            clipboardHelper.copy("subs_field", field.v)
+                            toast.show("已复制${field.k}", subtitle = field.v)
                         },
                     )
                 }
@@ -470,8 +460,7 @@ private fun SubsDetailBody(
     onAddToCalendar: () -> Unit,
     onRenewWithNextPrice: () -> Unit,
     onOpenUrl: (String) -> Unit,
-    onCopyContact: (SubsNoteContact) -> Unit,
-    onCopyNote: (String) -> Unit,
+    onCopyField: (SubsField) -> Unit,
 ) {
     val cs = MochiTheme.colorScheme
     val red = MochiPalette.Red.resolve(cs.isDark)
@@ -679,49 +668,40 @@ private fun SubsDetailBody(
             }
         }
 
-        // Layer 4: Note
-        if (item.note.isNotBlank()) {
-            val noteUrls = remember(item.note) { SubsCalculator.extractUrls(item.note) }
-            val noteContacts = remember(item.note) { SubsCalculator.extractContacts(item.note) }
-            val annotatedNote = remember(item.note, blue) {
-                buildNoteAnnotatedString(item.note, blue, onOpenUrl)
-            }
+        // Layer 4: Custom fields
+        if (item.fields.isNotEmpty()) {
             MochiListSection(
-                header = "备注",
+                header = "自定义信息",
                 colors = detailListColors,
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                ) {
-                    BasicText(
-                        text = annotatedNote,
-                        style = MochiTheme.textStyles.body.copy(color = cs.onSurface),
-                    )
+                item.fields.forEach { field ->
+                    if (SubsCalculator.isHttpUrl(field.v)) {
+                        MochiListRow(
+                            title = field.k,
+                            leading = { MochiLucideIcon("external-link", size = 18.dp, tint = blue) },
+                            trailing = {
+                                DetailValueText(
+                                    text = SubsCalculator.displayUrlLabel(field.v),
+                                    color = blue,
+                                )
+                            },
+                            chevron = true,
+                            onClick = { onOpenUrl(field.v) },
+                        )
+                    } else {
+                        MochiListRow(
+                            title = field.k,
+                            leading = { MochiLucideIcon("copy", size = 18.dp, tint = accent) },
+                            trailing = {
+                                DetailValueText(
+                                    text = field.v,
+                                    color = cs.onSurface,
+                                )
+                            },
+                            onClick = { onCopyField(field) },
+                        )
+                    }
                 }
-                noteUrls.forEach { url ->
-                    MochiListRow(
-                        title = "打开链接",
-                        subtitle = url,
-                        leading = { MochiLucideIcon("external-link", size = 18.dp, tint = blue) },
-                        chevron = true,
-                        onClick = { onOpenUrl(url) },
-                    )
-                }
-                noteContacts.forEach { contact ->
-                    MochiListRow(
-                        title = "复制${contact.label}",
-                        subtitle = contact.value,
-                        leading = { MochiLucideIcon("copy", size = 18.dp, tint = accent) },
-                        onClick = { onCopyContact(contact) },
-                    )
-                }
-                MochiListRow(
-                    title = "复制备注",
-                    leading = { MochiLucideIcon("clipboard", size = 18.dp, tint = cs.onSurfaceVariant) },
-                    onClick = { onCopyNote(item.note) },
-                )
             }
         }
 
@@ -757,31 +737,6 @@ private fun SubsDetailBody(
     }
 }
 
-private fun buildNoteAnnotatedString(
-    note: String,
-    linkColor: Color,
-    onOpenUrl: (String) -> Unit,
-): AnnotatedString = buildAnnotatedString {
-    append(note)
-    val linkStyles = TextLinkStyles(
-        style = SpanStyle(
-            color = linkColor,
-            textDecoration = TextDecoration.Underline,
-        ),
-    )
-    SubsCalculator.findUrlMatches(note).forEachIndexed { index, match ->
-        addLink(
-            LinkAnnotation.Clickable(
-                tag = "note_url_$index",
-                styles = linkStyles,
-                linkInteractionListener = { onOpenUrl(match.url) },
-            ),
-            start = match.start,
-            end = match.endExclusive,
-        )
-    }
-}
-
 @Composable
 private fun DetailValueText(
     text: String,
@@ -794,6 +749,7 @@ private fun DetailValueText(
             style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.Medium),
             color = color,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     } else {
         Column(
@@ -805,12 +761,14 @@ private fun DetailValueText(
                 style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.Medium),
                 color = color,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = subtitle,
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

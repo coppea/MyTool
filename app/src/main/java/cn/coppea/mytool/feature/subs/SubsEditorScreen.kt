@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,6 +37,8 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiBarButton
+import ui.feice.mochi.basic.MochiChip
+import ui.feice.mochi.basic.MochiChipGroup
 import ui.feice.mochi.basic.MochiDialog
 import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
@@ -63,6 +67,14 @@ import java.util.Locale
 import java.util.UUID
 
 private val PaletteColors: List<Color> = SubsCalculator.PALETTE.map(MochiPalette::parseHex)
+
+private data class DraftField(
+    val uid: Long,
+    val k: String,
+    val v: String,
+)
+
+private val FIELD_KEY_PRESETS: List<String> = listOf("闲鱼", "微信", "TG", "NodeSeek", "设备", "说明")
 
 @Composable
 fun SubsEditorScreen(
@@ -115,7 +127,16 @@ fun SubsEditorScreen(
         mutableStateOf(SubsIcons.normalizeKey(existing?.icon).orEmpty())
     }
     var customColorHex by remember(existing?.id) { mutableStateOf(existing?.color.orEmpty()) }
-    var note by remember(existing?.id) { mutableStateOf(existing?.note.orEmpty()) }
+    var nextFieldUid by remember(existing?.id) {
+        mutableLongStateOf((existing?.fields?.size ?: 0).toLong() + 1L)
+    }
+    var fields by remember(existing?.id) {
+        mutableStateOf(
+            existing?.fields.orEmpty().mapIndexed { idx, f ->
+                DraftField(uid = idx.toLong() + 1L, k = f.k, v = f.v)
+            },
+        )
+    }
 
     var hasRateChange by remember(existing?.id) {
         mutableStateOf(!existing?.rateUntil.isNullOrBlank() || existing?.nextPrice != null)
@@ -146,6 +167,16 @@ fun SubsEditorScreen(
     val startYmd = SubsCalculator.formatYmd(SubsCalculator.fromMochiDate(startDate))
     val rateUntilYmd = SubsCalculator.formatYmd(SubsCalculator.fromMochiDate(rateUntilDate))
 
+    fun addPresetField(presetKey: String) {
+        val last = fields.lastOrNull()
+        if (last != null && last.k.isBlank() && last.v.isBlank()) {
+            fields = fields.dropLast(1) + last.copy(k = presetKey)
+        } else if (fields.size < SubsCalculator.MAX_FIELDS) {
+            fields = fields + DraftField(uid = nextFieldUid++, k = presetKey, v = "")
+        }
+        errorText = null
+    }
+
     fun save() {
         if (state.saving) return
         val price = if (priceText.isBlank()) {
@@ -165,6 +196,16 @@ fun SubsEditorScreen(
             null
         }
 
+        val parsedFields = mutableListOf<SubsField>()
+        fields.forEachIndexed { idx, f ->
+            if (f.k.isBlank() && f.v.isBlank()) return@forEachIndexed
+            if (f.k.isBlank() || f.v.isBlank()) {
+                errorText = "请补全第 ${idx + 1} 项的字段名和内容"
+                return
+            }
+            parsedFields.add(SubsField(k = f.k.trim(), v = f.v.trim()))
+        }
+
         val draft = SubsItem(
             id = existing?.id ?: ("s_" + UUID.randomUUID().toString().replace("-", "").take(12)),
             name = name,
@@ -176,7 +217,7 @@ fun SubsEditorScreen(
             once = once,
             startAt = if (once && hasStartDate) startYmd else "",
             nextAt = nextYmd,
-            note = note,
+            fields = parsedFields,
             avatar = existing?.avatar.orEmpty(),
             color = customColorHex,
             rateFrom = existing?.rateFrom.orEmpty(),
@@ -386,7 +427,7 @@ fun SubsEditorScreen(
             }
         }
 
-        MochiListSection(header = "外观与备注") {
+        MochiListSection(header = "外观") {
             MochiListRow(
                 title = "主题色",
                 subtitle = customColorHex.ifBlank { "自动分配" },
@@ -450,14 +491,73 @@ fun SubsEditorScreen(
                     selectedIcon = if (selectedIcon == key) "" else key
                 },
             )
-            MochiListTextFieldRow(
-                label = "备注",
-                value = note,
-                onValueChange = { note = it },
-                placeholder = "可选，最多 200 字",
-                singleLine = false,
-                maxLines = 3,
-            )
+        }
+
+        if (fields.size < SubsCalculator.MAX_FIELDS) {
+            MochiChipGroup(
+                contentPadding = PaddingValues(0.dp),
+                bleed = 16.dp,
+            ) {
+                FIELD_KEY_PRESETS.forEach { preset ->
+                    MochiChip(
+                        label = "+ $preset",
+                        selected = false,
+                        onClick = { addPresetField(preset) },
+                    )
+                }
+            }
+        }
+
+        MochiListSection(
+            header = "自定义字段",
+            footer = "内容以 http:// 或 https:// 开头时在详情页可直接打开，其余内容点击即可复制。",
+        ) {
+            fields.forEachIndexed { index, field ->
+                MochiListRow(
+                    title = "字段 ${index + 1}",
+                    trailing = {
+                        Text(
+                            text = "删除",
+                            style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                            color = MochiTheme.colorScheme.error,
+                            modifier = Modifier
+                                .clickable {
+                                    fields = fields.filterNot { it.uid == field.uid }
+                                    errorText = null
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                    },
+                )
+                MochiListTextFieldRow(
+                    label = "字段名",
+                    value = field.k,
+                    onValueChange = { next ->
+                        fields = fields.map { if (it.uid == field.uid) it.copy(k = next) else it }
+                        errorText = null
+                    },
+                    placeholder = "如：闲鱼 / 微信 / TG / 链接",
+                )
+                MochiListTextFieldRow(
+                    label = "内容",
+                    value = field.v,
+                    onValueChange = { next ->
+                        fields = fields.map { if (it.uid == field.uid) it.copy(v = next) else it }
+                        errorText = null
+                    },
+                    placeholder = "微信号、闲鱼号、链接或说明",
+                )
+            }
+            if (fields.size < SubsCalculator.MAX_FIELDS) {
+                MochiListButton(
+                    text = "添加字段",
+                    centered = true,
+                    onClick = {
+                        fields = fields + DraftField(uid = nextFieldUid++, k = "", v = "")
+                        errorText = null
+                    },
+                )
+            }
         }
 
         if (!isNew) {

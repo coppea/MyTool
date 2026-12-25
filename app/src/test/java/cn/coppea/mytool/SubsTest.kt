@@ -135,16 +135,19 @@ class SubsTest {
               "rev": 7,
               "updatedAt": "2026-12-25T05:00:00.000Z",
               "items": [
-                {"id": "old1", "name": "Legacy", "kind": "member", "direction": "expense", "price": 88, "every": 1, "unit": "year", "once": false, "nextAt": "2027-06-08", "note": "", "createdAt": 1761825600000}
+                {"id": "s7", "name": "Schema7", "kind": "member", "direction": "expense", "price": 40, "every": 1, "unit": "year", "once": false, "nextAt": "2027-06-08", "fields": [{"k": "闲鱼", "v": "demo"}], "createdAt": 1761825600000},
+                {"id": "old1", "name": "Legacy", "kind": "member", "direction": "expense", "price": 88, "every": 1, "unit": "year", "once": false, "nextAt": "2027-06-08", "note": "ignored", "createdAt": 1761825600000}
               ]
             }
         """.trimIndent()
         val doc = SubsClient.parseLedger(payload)
         assertEquals(7, doc.rev)
-        assertEquals(1, doc.items.size)
-        assertEquals("", doc.items[0].rateUntil)
-        assertNull(doc.items[0].nextPrice)
-        assertFalse(doc.items[0].autoRenew)
+        assertEquals(2, doc.items.size)
+        assertEquals(listOf(SubsField("闲鱼", "demo")), doc.items[0].fields)
+        assertTrue(doc.items[1].fields.isEmpty())
+        assertEquals("", doc.items[1].rateUntil)
+        assertNull(doc.items[1].nextPrice)
+        assertFalse(doc.items[1].autoRenew)
 
         val put = SubsClient.parsePutResponse("""{"rev":8,"updatedAt":"2026-12-25T06:00:00.000Z"}""")
         assertEquals(8, put.rev)
@@ -272,50 +275,55 @@ class SubsTest {
     }
 
     @Test
-    fun noteUrlAndContactExtractionHandlesRealFormats() {
-        val nsNote = "https://example.com/notification#/message?mode=talk&to=12345"
-        val nsMatches = SubsCalculator.findUrlMatches(nsNote)
-        assertEquals(1, nsMatches.size)
-        assertEquals(nsMatches[0].url, nsNote.substring(nsMatches[0].start, nsMatches[0].endExclusive))
-        assertEquals(listOf(nsNote), SubsCalculator.extractUrls(nsNote))
-        assertTrue(SubsCalculator.extractContacts(nsNote).isEmpty())
+    fun fieldsValidationAndUrlHelpersFollowSchema7() {
+        assertTrue(SubsCalculator.isHttpUrl("https://t.me/sample_user"))
+        assertTrue(SubsCalculator.isHttpUrl("http://example.com/a?b=1"))
+        assertFalse(SubsCalculator.isHttpUrl("TG https://t.me/sample_user"))
+        assertFalse(SubsCalculator.isHttpUrl("_cCong02"))
+        assertFalse(SubsCalculator.isHttpUrl("https://"))
 
-        val tgNote = "TG @sample_user\nhttps://t.me/sample_user"
-        assertEquals(listOf("https://t.me/sample_user"), SubsCalculator.extractUrls(tgNote))
-        assertEquals(listOf(SubsNoteContact("TG", "@sample_user")), SubsCalculator.extractContacts(tgNote))
-
-        val tgUrlOnly = "TG  https://t.me/sample_user"
-        assertEquals(listOf("https://t.me/sample_user"), SubsCalculator.extractUrls(tgUrlOnly))
-        assertTrue(SubsCalculator.extractContacts(tgUrlOnly).isEmpty())
-
+        assertEquals("t.me/sample_user", SubsCalculator.displayUrlLabel("https://t.me/sample_user"))
         assertEquals(
-            listOf(SubsNoteContact("微信", "demo_wx")),
-            SubsCalculator.extractContacts("合租 微信号 demo_wx"),
-        )
-        assertEquals(
-            listOf(SubsNoteContact("微信", "demo_wx2")),
-            SubsCalculator.extractContacts("微信 demo_wx2"),
-        )
-        assertEquals(
-            listOf(SubsNoteContact("微信", "简默")),
-            SubsCalculator.extractContacts("微信:简默"),
+            "nodeseek.com",
+            SubsCalculator.displayUrlLabel("https://www.nodeseek.com/notification#/message?mode=talk&to=34730"),
         )
 
-        assertEquals(
-            listOf(SubsNoteContact("闲鱼", "买家123")),
-            SubsCalculator.extractContacts("闲鱼:买家123\n安卓端/河北保定"),
+        val base = SubsItem(
+            id = "f1",
+            name = "字段校验",
+            nextAt = "2027-06-08",
+            fields = listOf(
+                SubsField(k = " 闲鱼 ", v = " 买家123 "),
+                SubsField(k = "链接", v = " https://t.me/sample_user "),
+            ),
         )
+        val saved = SubsCalculator.normalizeForSave(base).getOrThrow()
         assertEquals(
-            listOf(SubsNoteContact("闲鱼", "你说你?呢？?")),
-            SubsCalculator.extractContacts("闲鱼:你说你?呢？?\niOS  端/内蒙古包头"),
+            listOf(
+                SubsField(k = "闲鱼", v = "买家123"),
+                SubsField(k = "链接", v = "https://t.me/sample_user"),
+            ),
+            saved.fields,
         )
 
-        assertEquals(
-            listOf("https://example.com/a", "https://example.com/b"),
-            SubsCalculator.extractUrls("见 https://example.com/a, 和 https://example.com/b。 https://example.com/a"),
+        assertTrue(SubsCalculator.normalizeForSave(base.copy(fields = listOf(SubsField("   ", "v")))).isFailure)
+        assertTrue(SubsCalculator.normalizeForSave(base.copy(fields = listOf(SubsField("k", "   ")))).isFailure)
+        assertTrue(
+            SubsCalculator.normalizeForSave(
+                base.copy(fields = List(SubsCalculator.MAX_FIELDS + 1) { SubsField("k$it", "v") }),
+            ).isFailure,
         )
-
-        assertTrue(SubsCalculator.extractUrls("4年308元").isEmpty())
-        assertTrue(SubsCalculator.extractContacts("4年308元").isEmpty())
+        assertTrue(
+            SubsCalculator.normalizeForSave(
+                base.copy(fields = listOf(SubsField("k".repeat(SubsCalculator.MAX_FIELD_KEY + 1), "v"))),
+            ).isFailure,
+        )
+        assertTrue(
+            SubsCalculator.normalizeForSave(
+                base.copy(fields = listOf(SubsField("k", "v".repeat(SubsCalculator.MAX_FIELD_VAL + 1)))),
+            ).isFailure,
+        )
+        assertTrue(SubsCalculator.normalizeForSave(base.copy(fields = listOf(SubsField("k\n1", "v")))).isFailure)
+        assertTrue(SubsCalculator.normalizeForSave(base.copy(fields = listOf(SubsField("k", "v\u00001")))).isFailure)
     }
 }
