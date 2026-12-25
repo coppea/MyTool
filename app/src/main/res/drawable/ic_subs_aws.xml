@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:pathData="M 2.5 24 A 21.5 21.5 0 1 0 45.5 24 A 21.5 21.5 0 1 0 2.5 24 Z"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="m 32.2807 29.7009 c 1.112 -0.451 3.0916 -1.0492 3.6872 -0.3272 c 0.6446 0.7814 -0.17 2.4769 -0.92 3.7942"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="m 11.7984 30.2234 c 1.7586 1.3965 6.9532 3.5343 12.4876 3.5343 c 3.6309 0.0859 7.1939 -0.9931 10.1671 -3.0789"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M 28.527 18.7485 L 26.5024 25.2515 L 24.4779 18.7485 L 22.4534 25.2515 L 20.4288 18.7485"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="m 30.4135 24.7029 c 0.4481 0.3763 0.9318 0.5487 2.0182 0.5487 h 0.5505 c 0.8959 0 1.6223 -0.7279 1.6223 -1.6258 h 0 c 0 -0.8979 -0.7263 -1.6258 -1.6223 -1.6258 h -1.1011 c -0.8959 0 -1.6223 -0.7279 -1.6223 -1.6258 h 0 c 0 -0.8979 0.7263 -1.6258 1.6223 -1.6258 h 0.5505 c 1.0864 0 1.5702 0.1724 2.0182 0.5487"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="m 18.3034 22.7975 c 0 1.3553 -1.0987 2.454 -2.454 2.454 h 0 c -1.3553 0 -2.454 -1.0987 -2.454 -2.454 v -1.5951 c 0 -1.3553 1.0987 -2.454 2.454 -2.454 h 0 c 1.3553 0 2.454 1.0987 2.454 2.454"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M 18.3034 25.2515 L 18.3034 18.7485"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

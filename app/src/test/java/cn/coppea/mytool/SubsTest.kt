@@ -195,11 +195,13 @@ class SubsTest {
     @Test
     fun iconResolutionAndValidationFollowContract() {
         val keys = SubsIcons.CHOICES.map { it.key }
-        assertEquals(18, keys.size)
+        assertEquals(56, keys.size)
+        assertEquals(56, SubsIcons.GROUPS.sumOf { it.choices.size })
         assertEquals(keys.size, keys.toSet().size)
         assertTrue(keys.all { SubsIcons.ICON_RE.matches(it) })
-        assertTrue(keys.all { SubsIcons.isBrandKey(it) || it in SubsIcons.LUCIDE_BY_KEY })
-        assertTrue(SubsBrandVectors.KEYS.all { SubsBrandVectors.forKey(it) != null })
+        assertTrue(keys.all { SubsIcons.hasVectorDrawable(it) || it in SubsIcons.LUCIDE_BY_KEY })
+        assertEquals(52, SubsVectorDrawables.KEYS.size)
+        assertTrue(SubsVectorDrawables.KEYS.all { SubsVectorDrawables.forKey(it) != null })
 
         // All 14 real KV keys resolve directly to themselves
         val kvKeys = listOf(
@@ -216,21 +218,43 @@ class SubsTest {
         assertEquals("xunlei", SubsIcons.inferFromName("迅雷收租"))
         assertEquals("tencentcloud", SubsIcons.inferFromName("北京无忧云"))
         assertEquals("tencentcloud", SubsIcons.inferFromName("上海锐驰型"))
+        assertEquals("tencentvideo", SubsIcons.inferFromName("腾讯视频VIP"))
+        assertEquals("aliyundrive", SubsIcons.inferFromName("阿里云盘"))
+        assertEquals("aliyun", SubsIcons.inferFromName("阿里云ECS"))
         assertEquals("taobao", SubsIcons.inferFromName("淘宝 88VIP"))
         assertEquals("jd", SubsIcons.inferFromName("京东PLUS"))
+        assertEquals("meituan", SubsIcons.inferFromName("美团外卖"))
         assertEquals("youku", SubsIcons.inferFromName("优酷出租"))
         assertEquals("youtube", SubsIcons.inferFromName("YouTube"))
+        assertEquals("netflix", SubsIcons.inferFromName("Netflix"))
+        assertEquals("bilibili", SubsIcons.inferFromName("B站大会员"))
+        assertEquals("iqiyi", SubsIcons.inferFromName("爱奇艺"))
         assertEquals("netease", SubsIcons.inferFromName("网易云音乐"))
+        assertEquals("qqmusic", SubsIcons.inferFromName("QQ音乐"))
+        assertEquals("weread", SubsIcons.inferFromName("微信读书"))
         assertEquals("baidu", SubsIcons.inferFromName("百度网盘"))
+        assertEquals("pan115", SubsIcons.inferFromName("115网盘"))
         assertEquals("onepassword", SubsIcons.inferFromName("1password"))
         assertEquals("wps", SubsIcons.inferFromName("WPS"))
         assertEquals("sim", SubsIcons.inferFromName("ClubSim"))
         assertEquals("domain", SubsIcons.inferFromName("888899.best"))
         assertEquals("domain", SubsIcons.inferFromName("a19.win"))
+        assertEquals("vps", SubsIcons.inferFromName("wap.ac"))
         assertEquals("vps", SubsIcons.inferFromName("野草云ix收租"))
         assertEquals("insurance", SubsIcons.inferFromName("医疗险6年版"))
-        assertEquals("ai", SubsIcons.inferFromName("Claude Pro"))
-        assertEquals("ai", SubsIcons.inferFromName("ChatGPT Plus"))
+        assertEquals("claude", SubsIcons.inferFromName("Claude Pro"))
+        assertEquals("chatgpt", SubsIcons.inferFromName("ChatGPT Plus"))
+        assertEquals("gemini", SubsIcons.inferFromName("Gemini Advanced"))
+        assertEquals("deepseek", SubsIcons.inferFromName("DeepSeek"))
+        assertEquals("ai", SubsIcons.inferFromName("Cursor Pro"))
+        assertEquals("cloudflare", SubsIcons.inferFromName("Cloudflare"))
+        assertEquals("aws", SubsIcons.inferFromName("AWS"))
+        assertEquals("oracle", SubsIcons.inferFromName("甲骨文云"))
+
+        // Short ASCII boundary checks avoid false positives
+        assertNull(SubsIcons.inferFromName("Pixel"))
+        assertNull(SubsIcons.inferFromName("2115"))
+        assertNull(SubsIcons.inferFromName("Swap"))
 
         // Kind fallback
         assertEquals("member", SubsIcons.defaultForKind(SubsKind.MEMBER.wire))
@@ -239,11 +263,14 @@ class SubsTest {
         assertEquals("insurance", SubsIcons.defaultForKind(SubsKind.INSURANCE.wire))
         assertEquals("other", SubsIcons.defaultForKind(SubsKind.OTHER.wire))
 
-        // Legacy Lucide aliases map cleanly to the new compact keys
+        // Legacy Lucide aliases map cleanly to the compact keys
         assertEquals("vps", SubsIcons.normalizeKey("server"))
         assertEquals("domain", SubsIcons.normalizeKey("globe"))
+        assertEquals("domain", SubsIcons.normalizeKey("globe-lock"))
         assertEquals("insurance", SubsIcons.normalizeKey("shield-check"))
+        assertEquals("insurance", SubsIcons.normalizeKey("heart-pulse"))
         assertEquals("sim", SubsIcons.normalizeKey("smartphone"))
+        assertEquals("sim", SubsIcons.normalizeKey("card-sim"))
         assertEquals("ai", SubsIcons.normalizeKey("sparkles"))
         assertEquals("member", SubsIcons.normalizeKey("crown"))
         assertEquals("network", SubsIcons.normalizeKey("wifi"))

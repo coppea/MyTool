@@ -496,7 +496,7 @@ fun SubsEditorScreen(
                         iconKey = previewIconKey,
                         accent = effectiveColor,
                         size = 38.dp,
-                        iconSize = 19.dp,
+                        iconSize = 22.dp,
                     )
                 },
                 trailing = if (selectedIcon.isNotBlank()) {
@@ -577,7 +577,6 @@ private fun SubsIconPickerGrid(
     onSelect: (String) -> Unit,
 ) {
     val cs = MochiTheme.colorScheme
-    val rows = remember { SubsIcons.CHOICES.chunked(6) }
 
     Column(
         modifier = Modifier
@@ -586,52 +585,64 @@ private fun SubsIconPickerGrid(
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        rows.forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                rowItems.forEach { choice ->
-                    val isExplicit = choice.key == selectedIcon
-                    val isAutoActive = selectedIcon.isBlank() && choice.key == autoIcon
-                    val isActive = isExplicit || isAutoActive
-                    val bg = if (isActive) {
-                        accent.copy(alpha = if (cs.isDark) 0.22f else 0.12f)
-                    } else {
-                        cs.surfaceVariant.copy(alpha = if (cs.isDark) 0.35f else 0.45f)
-                    }
-                    val ringColor = when {
-                        isExplicit -> accent
-                        isAutoActive -> accent.copy(alpha = 0.45f)
-                        else -> null
-                    }
+        SubsIcons.GROUPS.forEachIndexed { groupIdx, group ->
+            Text(
+                text = group.title,
+                style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(
+                    start = 2.dp,
+                    top = if (groupIdx == 0) 0.dp else 6.dp,
+                    bottom = 2.dp,
+                ),
+            )
+            group.choices.chunked(6).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    rowItems.forEach { choice ->
+                        val isExplicit = choice.key == selectedIcon
+                        val isAutoActive = selectedIcon.isBlank() && choice.key == autoIcon
+                        val isActive = isExplicit || isAutoActive
+                        val bg = if (isActive) {
+                            accent.copy(alpha = if (cs.isDark) 0.22f else 0.12f)
+                        } else {
+                            cs.surfaceVariant.copy(alpha = if (cs.isDark) 0.35f else 0.45f)
+                        }
+                        val ringColor = when {
+                            isExplicit -> accent
+                            isAutoActive -> accent.copy(alpha = 0.45f)
+                            else -> null
+                        }
 
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(MochiIconTileShape)
-                            .background(bg)
-                            .let { base ->
-                                if (ringColor != null) {
-                                    base.mochiBorder(1.5.dp, ringColor, MochiIconTileShape)
-                                } else {
-                                    base
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(MochiIconTileShape)
+                                .background(bg)
+                                .let { base ->
+                                    if (ringColor != null) {
+                                        base.mochiBorder(1.5.dp, ringColor, MochiIconTileShape)
+                                    } else {
+                                        base
+                                    }
                                 }
-                            }
-                            .clickable { onSelect(choice.key) }
-                            .semantics { contentDescription = choice.label },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        SubsIconGlyph(
-                            iconKey = choice.key,
-                            size = 20.dp,
-                            tint = if (isActive) accent else cs.onSurfaceVariant,
-                        )
+                                .clickable { onSelect(choice.key) }
+                                .semantics { contentDescription = choice.label },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SubsIconGlyph(
+                                iconKey = choice.key,
+                                size = 25.dp,
+                                tint = if (isActive) accent else cs.onSurfaceVariant,
+                            )
+                        }
                     }
-                }
-                repeat(6 - rowItems.size) {
-                    Spacer(Modifier.size(44.dp))
+                    repeat(6 - rowItems.size) {
+                        Spacer(Modifier.size(44.dp))
+                    }
                 }
             }
         }

@@ -266,7 +266,7 @@ fun SubsScreen(
                                     chevron = true,
                                     leadingStyle = MochiListLeadingStyle.Tile,
                                     leadingSize = 38.dp,
-                                    leading = { SubsIconBadge(item = item, size = 38.dp, iconSize = 19.dp) },
+                                    leading = { SubsIconBadge(item = item, size = 38.dp, iconSize = 22.dp) },
                                     trailing = {
                                         Text(
                                             text = SubsCalculator.amountText(item),
@@ -522,7 +522,7 @@ private fun SubsDetailBody(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                SubsIconBadge(item = item, size = 52.dp, iconSize = 26.dp)
+                SubsIconBadge(item = item, size = 52.dp, iconSize = 30.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         verticalAlignment = Alignment.Bottom,
