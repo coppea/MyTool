@@ -28,7 +28,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import cn.coppea.mytool.BuildConfig
 import cn.coppea.mytool.core.registry.FeatureDescriptor
 import cn.coppea.mytool.core.ui.MochiIconTileShape
 import cn.coppea.mytool.core.ui.MochiPalette
@@ -87,8 +86,8 @@ fun HomeScreen(
             "正在下载 ${dl.tag}$pct"
         }
         updateState.isCurrentReleaseDownloaded -> "${dl.tag} 已下载"
-        updateState.hasAvailableUpdate -> "${BuildConfig.VERSION_TAG} · 有新版本 ${updateState.release?.tag.orEmpty()}"
-        else -> BuildConfig.VERSION_TAG
+        updateState.hasAvailableUpdate -> "${updateState.localTag} · 有新版本 ${updateState.release?.tag.orEmpty()}"
+        else -> updateState.localTag
     }
     val footerColor = when {
         updateState.isCurrentReleaseDownloaded -> MochiPalette.Green.resolve(cs.isDark)
@@ -161,7 +160,7 @@ fun HomeScreen(
                                             }
                                             UpdateVerdict.LATEST,
                                             UpdateVerdict.LOCAL_NEWER ->
-                                                toast.show("已是最新版 ${BuildConfig.VERSION_TAG}")
+                                                toast.show("已是最新版 ${updateState.localTag}")
                                             UpdateVerdict.DEV ->
                                                 toast.show("当前为开发版，远端最新 ${outcome.release.tag}")
                                             UpdateVerdict.UNKNOWN ->
@@ -179,7 +178,7 @@ fun HomeScreen(
                         onLongClick = { updateSheet.show() },
                     )
                     .padding(top = 10.dp, bottom = 18.dp)
-                    .semantics { contentDescription = "版本 ${BuildConfig.VERSION_TAG}，点击检查更新，长按打开更新设置" },
+                    .semantics { contentDescription = "版本 ${updateState.localTag}，点击检查更新，长按打开更新设置" },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

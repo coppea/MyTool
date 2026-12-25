@@ -30,6 +30,7 @@ jobs:
     name: PR Release 单测
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -48,12 +49,13 @@ jobs:
           cache-read-only: true
 
       - name: 运行 Release 单测与 Lint
-        run: gradle --no-daemon testReleaseUnitTest lintRelease
+        run: gradle testReleaseUnitTest lintRelease
 
   build:
     name: 单测、打包与发布签名 APK
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -107,7 +109,6 @@ jobs:
         env:
           MYTOOL_VERSION_CODE: ${{ github.run_number }}
           MYTOOL_VERSION_NAME: ${{ steps.ver.outputs.version_name }}
-          MYTOOL_VERSION_TAG: ${{ steps.ver.outputs.tag }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -119,7 +120,7 @@ jobs:
           else
             MINIFY_FLAG="true"
           fi
-          gradle --no-daemon --no-configuration-cache testReleaseUnitTest assembleRelease -PreleaseMinify="$MINIFY_FLAG"
+          gradle --no-configuration-cache testReleaseUnitTest assembleRelease -PreleaseMinify="$MINIFY_FLAG"
 
       - name: 清理临时 Keystore
         if: always()

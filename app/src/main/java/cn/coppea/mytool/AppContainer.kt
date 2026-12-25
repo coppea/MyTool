@@ -1,6 +1,9 @@
 package cn.coppea.mytool
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.pm.PackageInfoCompat
 import cn.coppea.mytool.core.network.HttpClientFactory
 import cn.coppea.mytool.core.registry.FeatureOrderStore
 import cn.coppea.mytool.core.security.AndroidKeystoreSecretStore
@@ -66,14 +69,33 @@ class AppContainer(context: Context) {
     val mailStore: MailStore = MailStore(secretStore, MailClient(httpClient))
     val surlStore: SurlStore = SurlStore(secretStore, SurlClient(httpClient))
     val subsStore: SubsStore = SubsStore(secretStore, SubsClient(httpClient))
+    private val appVersion: Pair<String, Int> = readAppVersion(appContext)
     val updateStore: UpdateStore = UpdateStore(
         secretStore = secretStore,
         api = UpdateClient(httpClient),
         downloader = SystemApkDownloader(appContext),
         prefs = SharedPrefsUpdateLocalPrefs(appContext),
-        localTag = BuildConfig.VERSION_TAG,
-        localVersionCode = BuildConfig.VERSION_CODE,
+        localTag = appVersion.first,
+        localVersionCode = appVersion.second,
     )
+
+    private fun readAppVersion(context: Context): Pair<String, Int> {
+        val pkgInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(0L),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            }
+        }.getOrNull()
+        val rawName = pkgInfo?.versionName?.trim().orEmpty().ifEmpty { "1.00" }
+        val tag = if (rawName.startsWith("V", ignoreCase = true)) rawName else "V$rawName"
+        val code = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it).toInt() } ?: 1
+        return tag to code
+    }
 
     fun publishSharedText(text: String) {
         val clean = text.trim()

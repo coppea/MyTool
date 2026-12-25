@@ -8,7 +8,6 @@ plugins {
 
 val versionCodeEnv = providers.environmentVariable("MYTOOL_VERSION_CODE").orNull?.toIntOrNull() ?: 1
 val versionNameEnv = providers.environmentVariable("MYTOOL_VERSION_NAME").orNull?.takeIf { it.isNotBlank() } ?: "1.00"
-val versionTagEnv = providers.environmentVariable("MYTOOL_VERSION_TAG").orNull?.takeIf { it.isNotBlank() } ?: "V1.00"
 
 // Full R8 shrinking, optimization, obfuscation, and resource shrinking are enabled by default for slim Release APKs.
 // Pass -PreleaseMinify=false (or toggle workflow_dispatch minify=false) for unshrunk builds.
@@ -36,7 +35,9 @@ android {
         versionCode = versionCodeEnv
         versionName = versionNameEnv
 
-        buildConfigField("String", "VERSION_TAG", "\"$versionTagEnv\"")
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     signingConfigs {
@@ -98,7 +99,7 @@ android {
 
     buildFeatures {
         compose = true
-        buildConfig = true
+        buildConfig = false
     }
 
     lint {
