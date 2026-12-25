@@ -132,6 +132,7 @@ fun MyToolsApp(container: AppContainer) {
                         )
                         FeatureId.SUBS -> SubsScreen(
                             store = container.subsStore,
+                            clipboardHelper = container.clipboardHelper,
                             toast = toast,
                             backTitle = backTitle,
                             onAdd = { nav.push(AppRoute.SubsEditor(itemId = null)) },

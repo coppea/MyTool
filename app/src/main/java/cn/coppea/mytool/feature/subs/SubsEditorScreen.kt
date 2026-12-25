@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,7 +46,6 @@ import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.rememberMochiSheetState
-import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListPickerRow
@@ -96,7 +96,7 @@ fun SubsEditorScreen(
     var once by remember(existing?.id) { mutableStateOf(existing?.once ?: false) }
     var every by remember(existing?.id) { mutableIntStateOf(existing?.every?.coerceIn(1, 3650) ?: 1) }
     var unitIdx by remember(existing?.id) {
-        mutableIntStateOf(SubsUnit.entries.indexOf(SubsUnit.fromWire(existing?.unit)).coerceAtLeast(3))
+        mutableIntStateOf(SubsCalculator.unitIndexForEditor(existing?.unit))
     }
     var autoRenew by remember(existing?.id) { mutableStateOf(existing?.autoRenew ?: false) }
 
@@ -112,13 +112,7 @@ fun SubsEditorScreen(
     var startDate by remember(existing?.id) { mutableStateOf(SubsCalculator.toMochiDate(defaultStart)) }
 
     var selectedIcon by remember(existing?.id) {
-        mutableStateOf(
-            existing?.icon.orEmpty()
-                .trim()
-                .lowercase(Locale.ROOT)
-                .takeIf { it in SubsIcons.VALID_KEYS }
-                .orEmpty(),
-        )
+        mutableStateOf(SubsIcons.normalizeKey(existing?.icon).orEmpty())
     }
     var customColorHex by remember(existing?.id) { mutableStateOf(existing?.color.orEmpty()) }
     var note by remember(existing?.id) { mutableStateOf(existing?.note.orEmpty()) }
@@ -142,7 +136,7 @@ fun SubsEditorScreen(
     val effectiveColor = remember(customColorHex, existing?.id, isDark) {
         MochiPalette.resolveHex(customColorHex.ifBlank { SubsCalculator.PALETTE[0] }, isDark)
     }
-    val previewIconName = remember(selectedIcon, name, kindIdx) {
+    val previewIconKey = remember(selectedIcon, name, kindIdx) {
         selectedIcon.ifBlank {
             SubsIcons.inferFromName(name) ?: SubsIcons.defaultForKind(SubsKind.entries[kindIdx].wire)
         }
@@ -193,7 +187,7 @@ fun SubsEditorScreen(
                 existing?.icon.orEmpty()
                     .trim()
                     .lowercase(Locale.ROOT)
-                    .takeIf { it !in SubsIcons.VALID_KEYS && SubsIcons.ICON_RE.matches(it) }
+                    .takeIf { SubsIcons.normalizeKey(it) == null && SubsIcons.ICON_RE.matches(it) }
                     .orEmpty()
             },
             createdAt = existing?.createdAt ?: System.currentTimeMillis(),
@@ -413,7 +407,7 @@ fun SubsEditorScreen(
             MochiListRow(
                 title = "图标",
                 subtitle = if (selectedIcon.isBlank()) {
-                    "自动匹配 · ${SubsIcons.labelFor(previewIconName) ?: "默认"}"
+                    "自动匹配 · ${SubsIcons.labelFor(previewIconKey) ?: "默认"}"
                 } else {
                     "已选 · ${SubsIcons.labelFor(selectedIcon) ?: selectedIcon}"
                 },
@@ -421,7 +415,7 @@ fun SubsEditorScreen(
                 leadingSize = 38.dp,
                 leading = {
                     SubsIconTile(
-                        iconName = previewIconName,
+                        iconKey = previewIconKey,
                         accent = effectiveColor,
                         size = 38.dp,
                         iconSize = 19.dp,
@@ -450,7 +444,7 @@ fun SubsEditorScreen(
             )
             SubsIconPickerGrid(
                 selectedIcon = selectedIcon,
-                autoIcon = previewIconName,
+                autoIcon = previewIconKey,
                 accent = effectiveColor,
                 onSelect = { key ->
                     selectedIcon = if (selectedIcon == key) "" else key
@@ -559,12 +553,15 @@ private fun SubsIconPickerGrid(
                             .semantics { contentDescription = choice.label },
                         contentAlignment = Alignment.Center,
                     ) {
-                        MochiLucideIcon(
-                            name = choice.key,
+                        SubsIconGlyph(
+                            iconKey = choice.key,
                             size = 20.dp,
                             tint = if (isActive) accent else cs.onSurfaceVariant,
                         )
                     }
+                }
+                repeat(6 - rowItems.size) {
+                    Spacer(Modifier.size(44.dp))
                 }
             }
         }

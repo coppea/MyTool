@@ -192,37 +192,130 @@ class SubsTest {
     @Test
     fun iconResolutionAndValidationFollowContract() {
         val keys = SubsIcons.CHOICES.map { it.key }
+        assertEquals(18, keys.size)
         assertEquals(keys.size, keys.toSet().size)
         assertTrue(keys.all { SubsIcons.ICON_RE.matches(it) })
+        assertTrue(keys.all { SubsIcons.isBrandKey(it) || it in SubsIcons.LUCIDE_BY_KEY })
+        assertTrue(SubsBrandVectors.KEYS.all { SubsBrandVectors.forKey(it) != null })
 
-        // Keyword inference
-        assertEquals("server", SubsIcons.inferFromName("腾讯云轻量"))
-        assertEquals("globe", SubsIcons.inferFromName("example.com 域名"))
-        assertEquals("tv", SubsIcons.inferFromName("B站大会员"))
-        assertEquals("sparkles", SubsIcons.inferFromName("Claude Pro"))
-        assertEquals("shield-check", SubsIcons.inferFromName("百万医疗险"))
-        assertEquals("music", SubsIcons.inferFromName("Apple Music"))
+        // All 14 real KV keys resolve directly to themselves
+        val kvKeys = listOf(
+            "xunlei", "tencentcloud", "taobao", "jd", "youku",
+            "youtube", "netease", "baidu", "onepassword", "wps",
+            "vps", "domain", "insurance", "sim",
+        )
+        for (kvKey in kvKeys) {
+            val item = SubsItem(id = "k_$kvKey", name = "Test", kind = "other", nextAt = "2027-01-01", icon = kvKey)
+            assertEquals(kvKey, SubsIcons.resolveIconKey(item))
+        }
+
+        // Brand and category keyword inference
+        assertEquals("xunlei", SubsIcons.inferFromName("迅雷收租"))
+        assertEquals("tencentcloud", SubsIcons.inferFromName("北京无忧云"))
+        assertEquals("tencentcloud", SubsIcons.inferFromName("上海锐驰型"))
+        assertEquals("taobao", SubsIcons.inferFromName("淘宝 88VIP"))
+        assertEquals("jd", SubsIcons.inferFromName("京东PLUS"))
+        assertEquals("youku", SubsIcons.inferFromName("优酷出租"))
+        assertEquals("youtube", SubsIcons.inferFromName("YouTube"))
+        assertEquals("netease", SubsIcons.inferFromName("网易云音乐"))
+        assertEquals("baidu", SubsIcons.inferFromName("百度网盘"))
+        assertEquals("onepassword", SubsIcons.inferFromName("1password"))
+        assertEquals("wps", SubsIcons.inferFromName("WPS"))
+        assertEquals("sim", SubsIcons.inferFromName("ClubSim"))
+        assertEquals("domain", SubsIcons.inferFromName("888899.best"))
+        assertEquals("domain", SubsIcons.inferFromName("a19.win"))
+        assertEquals("vps", SubsIcons.inferFromName("野草云ix收租"))
+        assertEquals("insurance", SubsIcons.inferFromName("医疗险6年版"))
+        assertEquals("ai", SubsIcons.inferFromName("Claude Pro"))
+        assertEquals("ai", SubsIcons.inferFromName("ChatGPT Plus"))
 
         // Kind fallback
-        assertEquals("crown", SubsIcons.defaultForKind(SubsKind.MEMBER.wire))
-        assertEquals("server", SubsIcons.defaultForKind(SubsKind.INFRA.wire))
-        assertEquals("globe", SubsIcons.defaultForKind(SubsKind.DOMAIN.wire))
-        assertEquals("shield-check", SubsIcons.defaultForKind(SubsKind.INSURANCE.wire))
-        assertEquals("layers", SubsIcons.defaultForKind(SubsKind.OTHER.wire))
+        assertEquals("member", SubsIcons.defaultForKind(SubsKind.MEMBER.wire))
+        assertEquals("vps", SubsIcons.defaultForKind(SubsKind.INFRA.wire))
+        assertEquals("domain", SubsIcons.defaultForKind(SubsKind.DOMAIN.wire))
+        assertEquals("insurance", SubsIcons.defaultForKind(SubsKind.INSURANCE.wire))
+        assertEquals("other", SubsIcons.defaultForKind(SubsKind.OTHER.wire))
+
+        // Legacy Lucide aliases map cleanly to the new compact keys
+        assertEquals("vps", SubsIcons.normalizeKey("server"))
+        assertEquals("domain", SubsIcons.normalizeKey("globe"))
+        assertEquals("insurance", SubsIcons.normalizeKey("shield-check"))
+        assertEquals("sim", SubsIcons.normalizeKey("smartphone"))
+        assertEquals("ai", SubsIcons.normalizeKey("sparkles"))
+        assertEquals("member", SubsIcons.normalizeKey("crown"))
+        assertEquals("network", SubsIcons.normalizeKey("wifi"))
+        assertEquals("other", SubsIcons.normalizeKey("layers"))
 
         // Explicit valid icon overrides inference; unknown legacy key falls back safely
-        val explicit = SubsItem(id = "i1", name = "B站大会员", kind = "member", nextAt = "2027-01-01", icon = "crown")
-        assertEquals("crown", SubsIcons.resolveIconName(explicit))
+        val explicit = SubsItem(id = "i1", name = "优酷出租", kind = "member", nextAt = "2027-01-01", icon = "member")
+        assertEquals("member", SubsIcons.resolveIconKey(explicit))
 
         val legacyUnknown = explicit.copy(icon = "legacy-brand-xyz")
-        assertEquals("tv", SubsIcons.resolveIconName(legacyUnknown))
+        assertEquals("youku", SubsIcons.resolveIconKey(legacyUnknown))
 
         // Validation in normalizeForSave
-        val validSaved = SubsCalculator.normalizeForSave(explicit.copy(icon = "shield-check"))
+        val validSaved = SubsCalculator.normalizeForSave(explicit.copy(icon = "insurance"))
         assertTrue(validSaved.isSuccess)
-        assertEquals("shield-check", validSaved.getOrThrow().icon)
+        assertEquals("insurance", validSaved.getOrThrow().icon)
 
         val invalidSaved = SubsCalculator.normalizeForSave(explicit.copy(icon = "BAD_ICON!"))
         assertTrue(invalidSaved.isFailure)
+    }
+
+    @Test
+    fun editorUnitIndexPreservesEveryUnit() {
+        assertEquals(3, SubsCalculator.unitIndexForEditor(null))
+        assertEquals(0, SubsCalculator.unitIndexForEditor("day"))
+        assertEquals(1, SubsCalculator.unitIndexForEditor("week"))
+        assertEquals(2, SubsCalculator.unitIndexForEditor("month"))
+        assertEquals(3, SubsCalculator.unitIndexForEditor("year"))
+    }
+
+    @Test
+    fun noteUrlAndContactExtractionHandlesRealFormats() {
+        val nsNote = "https://example.com/notification#/message?mode=talk&to=12345"
+        val nsMatches = SubsCalculator.findUrlMatches(nsNote)
+        assertEquals(1, nsMatches.size)
+        assertEquals(nsMatches[0].url, nsNote.substring(nsMatches[0].start, nsMatches[0].endExclusive))
+        assertEquals(listOf(nsNote), SubsCalculator.extractUrls(nsNote))
+        assertTrue(SubsCalculator.extractContacts(nsNote).isEmpty())
+
+        val tgNote = "TG @sample_user\nhttps://t.me/sample_user"
+        assertEquals(listOf("https://t.me/sample_user"), SubsCalculator.extractUrls(tgNote))
+        assertEquals(listOf(SubsNoteContact("TG", "@sample_user")), SubsCalculator.extractContacts(tgNote))
+
+        val tgUrlOnly = "TG  https://t.me/sample_user"
+        assertEquals(listOf("https://t.me/sample_user"), SubsCalculator.extractUrls(tgUrlOnly))
+        assertTrue(SubsCalculator.extractContacts(tgUrlOnly).isEmpty())
+
+        assertEquals(
+            listOf(SubsNoteContact("微信", "demo_wx")),
+            SubsCalculator.extractContacts("合租 微信号 demo_wx"),
+        )
+        assertEquals(
+            listOf(SubsNoteContact("微信", "demo_wx2")),
+            SubsCalculator.extractContacts("微信 demo_wx2"),
+        )
+        assertEquals(
+            listOf(SubsNoteContact("微信", "简默")),
+            SubsCalculator.extractContacts("微信:简默"),
+        )
+
+        assertEquals(
+            listOf(SubsNoteContact("闲鱼", "买家123")),
+            SubsCalculator.extractContacts("闲鱼:买家123\n安卓端/河北保定"),
+        )
+        assertEquals(
+            listOf(SubsNoteContact("闲鱼", "你说你?呢？?")),
+            SubsCalculator.extractContacts("闲鱼:你说你?呢？?\niOS  端/内蒙古包头"),
+        )
+
+        assertEquals(
+            listOf("https://example.com/a", "https://example.com/b"),
+            SubsCalculator.extractUrls("见 https://example.com/a, 和 https://example.com/b。 https://example.com/a"),
+        )
+
+        assertTrue(SubsCalculator.extractUrls("4年308元").isEmpty())
+        assertTrue(SubsCalculator.extractContacts("4年308元").isEmpty())
     }
 }

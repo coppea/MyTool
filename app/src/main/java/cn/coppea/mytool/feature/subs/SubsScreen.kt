@@ -1,5 +1,8 @@
 package cn.coppea.mytool.feature.subs
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -26,9 +30,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.coppea.mytool.core.ui.ClipboardHelper
 import cn.coppea.mytool.core.ui.MochiPalette
 import cn.coppea.mytool.core.ui.MochiPill
 import kotlinx.collections.immutable.persistentListOf
@@ -70,6 +81,7 @@ import ui.feice.mochi.theme.MochiTheme
 @Composable
 fun SubsScreen(
     store: SubsStore,
+    clipboardHelper: ClipboardHelper,
     toast: MochiToastState,
     backTitle: (String) -> String,
     onAdd: () -> Unit,
@@ -333,6 +345,28 @@ fun SubsScreen(
                                     }
                             }
                         },
+                        onOpenUrl = { url ->
+                            try {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                            } catch (_: ActivityNotFoundException) {
+                                clipboardHelper.copy("subs_url", url)
+                                toast.show("未能打开浏览器，已复制链接")
+                            } catch (_: Exception) {
+                                clipboardHelper.copy("subs_url", url)
+                                toast.show("未能打开链接，已复制")
+                            }
+                        },
+                        onCopyContact = { contact ->
+                            clipboardHelper.copy("subs_contact", contact.value)
+                            toast.show("已复制${contact.label}", subtitle = contact.value)
+                        },
+                        onCopyNote = { text ->
+                            clipboardHelper.copy("subs_note", text)
+                            toast.show("已复制备注")
+                        },
                     )
                 }
             }
@@ -435,6 +469,9 @@ private fun SubsDetailBody(
     onEdit: () -> Unit,
     onAddToCalendar: () -> Unit,
     onRenewWithNextPrice: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onCopyContact: (SubsNoteContact) -> Unit,
+    onCopyNote: (String) -> Unit,
 ) {
     val cs = MochiTheme.colorScheme
     val red = MochiPalette.Red.resolve(cs.isDark)
@@ -449,7 +486,8 @@ private fun SubsDetailBody(
     val status = SubsCalculator.statusOf(item)
     val amort = SubsCalculator.amortDays(item)
     val nextPriceVal = item.nextPrice
-    val hasNextPrice = !item.once && item.rateUntil.isNotBlank() && nextPriceVal != null
+    val hasRateUntil = !item.once && item.rateUntil.isNotBlank()
+    val hasNextPrice = hasRateUntil && nextPriceVal != null
 
     val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
     val detailListColors = MochiListDefaults.colors(
@@ -611,23 +649,43 @@ private fun SubsDetailBody(
                     },
                 )
             }
-            if (nextPriceVal != null && !item.once && item.rateUntil.isNotBlank()) {
-                MochiListRow(
-                    title = "调价预告",
-                    leading = { MochiLucideIcon("trending-up", size = 18.dp, tint = amber) },
-                    trailing = {
-                        DetailValueText(
-                            text = SubsCalculator.fmtMoney(nextPriceVal),
-                            color = amber,
-                            subtitle = "${item.rateUntil} 起调整",
-                        )
-                    },
-                )
+            if (hasRateUntil) {
+                if (nextPriceVal != null) {
+                    MochiListRow(
+                        title = "调价预告",
+                        leading = { MochiLucideIcon("trending-up", size = 18.dp, tint = amber) },
+                        trailing = {
+                            DetailValueText(
+                                text = SubsCalculator.fmtMoney(nextPriceVal),
+                                color = amber,
+                                subtitle = "${item.rateUntil} 起调整",
+                            )
+                        },
+                    )
+                } else {
+                    val rateHint = SubsCalculator.dateHint(item.rateUntil)
+                    MochiListRow(
+                        title = "费率到期",
+                        leading = { MochiLucideIcon("trending-up", size = 18.dp, tint = amber) },
+                        trailing = {
+                            DetailValueText(
+                                text = item.rateUntil,
+                                color = amber,
+                                subtitle = if (rateHint.isNotBlank()) "$rateHint · 价格待定" else "价格待定",
+                            )
+                        },
+                    )
+                }
             }
         }
 
         // Layer 4: Note
         if (item.note.isNotBlank()) {
+            val noteUrls = remember(item.note) { SubsCalculator.extractUrls(item.note) }
+            val noteContacts = remember(item.note) { SubsCalculator.extractContacts(item.note) }
+            val annotatedNote = remember(item.note, blue) {
+                buildNoteAnnotatedString(item.note, blue, onOpenUrl)
+            }
             MochiListSection(
                 header = "备注",
                 colors = detailListColors,
@@ -637,12 +695,33 @@ private fun SubsDetailBody(
                         .fillMaxWidth()
                         .padding(16.dp),
                 ) {
-                    Text(
-                        text = item.note,
-                        style = MochiTheme.textStyles.body,
-                        color = cs.onSurface,
+                    BasicText(
+                        text = annotatedNote,
+                        style = MochiTheme.textStyles.body.copy(color = cs.onSurface),
                     )
                 }
+                noteUrls.forEach { url ->
+                    MochiListRow(
+                        title = "打开链接",
+                        subtitle = url,
+                        leading = { MochiLucideIcon("external-link", size = 18.dp, tint = blue) },
+                        chevron = true,
+                        onClick = { onOpenUrl(url) },
+                    )
+                }
+                noteContacts.forEach { contact ->
+                    MochiListRow(
+                        title = "复制${contact.label}",
+                        subtitle = contact.value,
+                        leading = { MochiLucideIcon("copy", size = 18.dp, tint = accent) },
+                        onClick = { onCopyContact(contact) },
+                    )
+                }
+                MochiListRow(
+                    title = "复制备注",
+                    leading = { MochiLucideIcon("clipboard", size = 18.dp, tint = cs.onSurfaceVariant) },
+                    onClick = { onCopyNote(item.note) },
+                )
             }
         }
 
@@ -675,6 +754,31 @@ private fun SubsDetailBody(
                 }
             }
         }
+    }
+}
+
+private fun buildNoteAnnotatedString(
+    note: String,
+    linkColor: Color,
+    onOpenUrl: (String) -> Unit,
+): AnnotatedString = buildAnnotatedString {
+    append(note)
+    val linkStyles = TextLinkStyles(
+        style = SpanStyle(
+            color = linkColor,
+            textDecoration = TextDecoration.Underline,
+        ),
+    )
+    SubsCalculator.findUrlMatches(note).forEachIndexed { index, match ->
+        addLink(
+            LinkAnnotation.Clickable(
+                tag = "note_url_$index",
+                styles = linkStyles,
+                linkInteractionListener = { onOpenUrl(match.url) },
+            ),
+            start = match.start,
+            end = match.endExclusive,
+        )
     }
 }
 
