@@ -82,7 +82,7 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: echo "$KEYSTORE_BASE64" | base64 -d > app/keystore.jks
 
-      - name: 单次执行 Release 单测与签名打包
+      - name: 单次执行单测与签名 Release 打包
         if: github.event_name != 'pull_request' && steps.guard.outputs.has == 'true'
         env:
           MYTOOL_VERSION_CODE: ${{ github.run_number }}
@@ -92,7 +92,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           MINIFY_FLAG: ${{ inputs.minify || false }}
-        run: gradle --no-daemon testReleaseUnitTest assembleRelease -PreleaseMinify="$MINIFY_FLAG"
+        run: gradle --no-daemon testDebugUnitTest assembleRelease -PreleaseMinify="$MINIFY_FLAG"
 
       - name: 清理临时 Keystore
         if: always() && github.event_name != 'pull_request'
