@@ -73,7 +73,7 @@ android {
     // mochi-compose maps low-latency sound effects directly from uncompressed APK bytes
     androidResources {
         noCompress += listOf("wav")
-        localeFilters += listOf("zh", "zh-CN", "en")
+        localeFilters += listOf("zh", "zh-rCN", "en")
     }
 
     dependenciesInfo {
