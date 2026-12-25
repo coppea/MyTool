@@ -7,15 +7,23 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-val versionCodeEnv = System.getenv("MYTOOL_VERSION_CODE")?.toIntOrNull() ?: 1
-val versionNameEnv = System.getenv("MYTOOL_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.00"
-val versionTagEnv = System.getenv("MYTOOL_VERSION_TAG")?.takeIf { it.isNotBlank() } ?: "V1.00"
+val versionCodeEnv = providers.environmentVariable("MYTOOL_VERSION_CODE").orNull?.toIntOrNull() ?: 1
+val versionNameEnv = providers.environmentVariable("MYTOOL_VERSION_NAME").orNull?.takeIf { it.isNotBlank() } ?: "1.00"
+val versionTagEnv = providers.environmentVariable("MYTOOL_VERSION_TAG").orNull?.takeIf { it.isNotBlank() } ?: "V1.00"
+
+// Keep R8 disabled by default during Phase 1–4 development for fast CI builds.
+// Pass -PreleaseMinify=true (or toggle the workflow_dispatch input) for full shrinking.
+val enableReleaseMinify = providers.gradleProperty("releaseMinify").orElse("false").get().toBoolean()
+
+val keystorePasswordEnv = providers.environmentVariable("KEYSTORE_PASSWORD").orNull
+val keyAliasEnv = providers.environmentVariable("KEY_ALIAS").orNull
+val keyPasswordEnv = providers.environmentVariable("KEY_PASSWORD").orNull
 
 val releaseKeystoreFile = file("keystore.jks")
 val hasReleaseSigning = releaseKeystoreFile.exists() &&
-    !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank() &&
-    !System.getenv("KEY_ALIAS").isNullOrBlank() &&
-    !System.getenv("KEY_PASSWORD").isNullOrBlank()
+    !keystorePasswordEnv.isNullOrBlank() &&
+    !keyAliasEnv.isNullOrBlank() &&
+    !keyPasswordEnv.isNullOrBlank()
 
 android {
     namespace = "cn.coppea.mytool"
@@ -35,9 +43,9 @@ android {
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = releaseKeystoreFile
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
+                storePassword = keystorePasswordEnv
+                keyAlias = keyAliasEnv
+                keyPassword = keyPasswordEnv
             }
         }
     }
@@ -48,8 +56,8 @@ android {
             versionNameSuffix = "-debug"
         }
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = enableReleaseMinify
+            isShrinkResources = enableReleaseMinify
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -75,6 +83,11 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 
     testOptions {

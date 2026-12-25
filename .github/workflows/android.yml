@@ -12,16 +12,25 @@ on:
       - '.gitignore'
   pull_request:
   workflow_dispatch:
+    inputs:
+      minify:
+        description: '启用 R8 混淆与资源压缩（瘦身包，构建较慢）'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    name: 编译与单测（无需签名）
+  build:
+    name: 单测与打签名 APK
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    outputs:
+      artifact_ready: ${{ steps.artifact_ready.outputs.ready }}
+      version_tag: ${{ steps.ver.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -36,21 +45,12 @@ jobs:
         with:
           gradle-version: '9.3.0'
 
-      - name: 运行 JVM 单测与 Debug 编译
-        run: gradle --no-daemon testDebugUnitTest assembleDebug
+      - name: 运行 JVM 单测
+        run: gradle --no-daemon testDebugUnitTest
 
-  build:
-    name: 打签名 Release APK
-    needs: [test]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    outputs:
-      artifact_ready: ${{ steps.artifact_ready.outputs.ready }}
-      version_tag: ${{ steps.ver.outputs.tag }}
-    steps:
       - name: 检查签名 Secrets
         id: guard
+        if: github.event_name != 'pull_request'
         env:
           HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
           HAS_STORE_PW: ${{ secrets.KEYSTORE_PASSWORD != '' }}
@@ -64,25 +64,9 @@ jobs:
           fi
           echo "has=true" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: steps.guard.outputs.has == 'true'
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
-        if: steps.guard.outputs.has == 'true'
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
-        if: steps.guard.outputs.has == 'true'
-        with:
-          gradle-version: '9.3.0'
-
       - name: 计算版本号
-        if: steps.guard.outputs.has == 'true'
         id: ver
+        if: github.event_name != 'pull_request' && steps.guard.outputs.has == 'true'
         run: |
           N=${{ github.run_number }}
           MAJOR=$(( N / 100 + 1 ))
@@ -92,14 +76,13 @@ jobs:
           grep -E '^(tag|version_name)=' "$GITHUB_OUTPUT"
 
       - name: 还原签名 Keystore
-        if: steps.guard.outputs.has == 'true'
+        if: github.event_name != 'pull_request' && steps.guard.outputs.has == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > app/keystore.jks
+        run: echo "$KEYSTORE_BASE64" | base64 -d > app/keystore.jks
 
       - name: 构建签名 Release APK
-        if: steps.guard.outputs.has == 'true'
+        if: github.event_name != 'pull_request' && steps.guard.outputs.has == 'true'
         env:
           MYTOOL_VERSION_CODE: ${{ github.run_number }}
           MYTOOL_VERSION_NAME: ${{ steps.ver.outputs.version_name }}
@@ -107,15 +90,16 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle --no-daemon assembleRelease
+          MINIFY_FLAG: ${{ inputs.minify || false }}
+        run: gradle --no-daemon assembleRelease -PreleaseMinify="$MINIFY_FLAG"
 
       - name: 清理临时 Keystore
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         run: rm -f app/keystore.jks
 
       - name: 上传 APK Artifact
         id: artifact
-        if: steps.guard.outputs.has == 'true'
+        if: github.event_name != 'pull_request' && steps.guard.outputs.has == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: mytool-apk
@@ -129,7 +113,7 @@ jobs:
 
   release:
     name: 发布 Release
-    needs: [test, build]
+    needs: [build]
     if: needs.build.outputs.artifact_ready == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
