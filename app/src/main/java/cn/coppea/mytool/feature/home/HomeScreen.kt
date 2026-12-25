@@ -45,7 +45,6 @@ fun HomeScreen(
     onMoveFeature: (from: Int, to: Int) -> Unit,
     onSpanChange: (FeatureDescriptor, Int) -> Unit,
     onOpenFeature: (FeatureDescriptor) -> Unit,
-    onOpenAppearance: () -> Unit,
 ) {
     val scrollState = rememberScrollState()
     var editingOrder by rememberSaveable { mutableStateOf(false) }
@@ -70,14 +69,6 @@ fun HomeScreen(
                 } else {
                     MochiLucideIcon(editIconName)
                 }
-            }
-            MochiBarIconButton(
-                onClick = onOpenAppearance,
-                modifier = Modifier.semantics { contentDescription = "外观与材质" },
-                navId = "home.appearance",
-                contentKey = "palette",
-            ) {
-                MochiLucideIcon("palette")
             }
         },
     ) {

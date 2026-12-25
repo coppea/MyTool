@@ -15,7 +15,6 @@ junit = "4.13.2"
 mochi-compose = { group = "io.github.feice11", name = "mochi-compose", version.ref = "mochi" }
 mochi-icons = { group = "io.github.feice11", name = "mochi-icons", version.ref = "mochi" }
 mochi-ios = { group = "io.github.feice11", name = "mochi-ios", version.ref = "mochi" }
-mochi-nothing = { group = "io.github.feice11", name = "mochi-nothing", version.ref = "mochi" }
 mochi-nav-typed = { group = "io.github.feice11", name = "mochi-nav-typed", version.ref = "mochi" }
 
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }

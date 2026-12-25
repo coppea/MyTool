@@ -92,7 +92,6 @@ dependencies {
     implementation(libs.mochi.compose)
     implementation(libs.mochi.icons)
     implementation(libs.mochi.ios)
-    implementation(libs.mochi.nothing)
     implementation(libs.mochi.nav.typed)
 
     implementation(platform(libs.androidx.compose.bom))
