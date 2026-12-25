@@ -6,11 +6,15 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import cn.coppea.mytool.core.navigation.AppRoute
+import cn.coppea.mytool.core.registry.FeatureId
 import cn.coppea.mytool.core.registry.FeatureRegistry
 import cn.coppea.mytool.core.theme.MyToolsTheme
 import cn.coppea.mytool.feature.home.HomeScreen
 import cn.coppea.mytool.feature.placeholder.PlaceholderFeatureScreen
 import cn.coppea.mytool.feature.placeholder.PlaceholderSettingsScreen
+import cn.coppea.mytool.feature.subconv.SubConvScreen
+import cn.coppea.mytool.feature.surl.SurlScreen
+import cn.coppea.mytool.feature.surl.SurlSettingsScreen
 import ui.feice.mochi.basic.MochiToastHost
 import ui.feice.mochi.basic.rememberMochiToastState
 import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
@@ -67,10 +71,23 @@ fun MyToolsApp(container: AppContainer) {
 
                 entry<AppRoute.Feature> { route ->
                     val descriptor = FeatureRegistry.byKey(route.featureKey)
-                    if (descriptor == null) {
-                        UnavailableRouteScreen(backTitle = backTitle)
-                    } else {
-                        PlaceholderFeatureScreen(
+                    when (descriptor?.id) {
+                        null -> UnavailableRouteScreen(backTitle = backTitle)
+                        FeatureId.SURL -> SurlScreen(
+                            store = container.surlStore,
+                            clipboardHelper = container.clipboardHelper,
+                            toast = toast,
+                            backTitle = backTitle,
+                            onOpenSettings = {
+                                nav.push(AppRoute.FeatureSettings(FeatureId.SURL.key))
+                            },
+                        )
+                        FeatureId.SUBCONV -> SubConvScreen(
+                            clipboardHelper = container.clipboardHelper,
+                            toast = toast,
+                            backTitle = backTitle,
+                        )
+                        else -> PlaceholderFeatureScreen(
                             feature = descriptor,
                             backTitle = backTitle,
                             onOpenSettings = {
@@ -82,10 +99,15 @@ fun MyToolsApp(container: AppContainer) {
 
                 entry<AppRoute.FeatureSettings> { route ->
                     val descriptor = FeatureRegistry.byKey(route.featureKey)
-                    if (descriptor == null) {
-                        UnavailableRouteScreen(backTitle = backTitle)
-                    } else {
-                        PlaceholderSettingsScreen(
+                    when (descriptor?.id) {
+                        null -> UnavailableRouteScreen(backTitle = backTitle)
+                        FeatureId.SURL -> SurlSettingsScreen(
+                            store = container.surlStore,
+                            toast = toast,
+                            backTitle = backTitle,
+                            onSaved = { nav.pop() },
+                        )
+                        else -> PlaceholderSettingsScreen(
                             feature = descriptor,
                             backTitle = backTitle,
                         )

@@ -6,6 +6,8 @@ import cn.coppea.mytool.core.registry.FeatureOrderStore
 import cn.coppea.mytool.core.security.AndroidKeystoreSecretStore
 import cn.coppea.mytool.core.security.SecretStore
 import cn.coppea.mytool.core.ui.ClipboardHelper
+import cn.coppea.mytool.feature.surl.SurlClient
+import cn.coppea.mytool.feature.surl.SurlStore
 import okhttp3.OkHttpClient
 
 class AppContainer(context: Context) {
@@ -15,4 +17,5 @@ class AppContainer(context: Context) {
     val secretStore: SecretStore = AndroidKeystoreSecretStore(appContext)
     val clipboardHelper: ClipboardHelper = ClipboardHelper(appContext)
     val httpClient: OkHttpClient = HttpClientFactory.createDefaultClient()
+    val surlStore: SurlStore = SurlStore(secretStore, SurlClient(httpClient))
 }

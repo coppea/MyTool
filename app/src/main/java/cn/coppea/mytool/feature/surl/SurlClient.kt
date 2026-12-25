@@ -1,0 +1,123 @@
+package cn.coppea.mytool.feature.surl
+
+import cn.coppea.mytool.core.network.BaseUrl
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+interface SurlApi {
+    suspend fun createShort(config: SurlConfig, url: String, slug: String = "", note: String = ""): SurlLink
+    suspend fun listShort(config: SurlConfig, limit: Int = 50, cursor: String? = null): SurlListResponse
+    suspend fun deleteShort(config: SurlConfig, slug: String)
+}
+
+class SurlClient(
+    baseClient: OkHttpClient,
+) : SurlApi {
+    private val client: OkHttpClient = baseClient.newBuilder()
+        .callTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    override suspend fun createShort(
+        config: SurlConfig,
+        url: String,
+        slug: String,
+        note: String,
+    ): SurlLink {
+        val payload = json.encodeToString(SurlCreateRequest(url = url, slug = slug, note = note))
+        val text = execute(config, path = "/api/links", method = "POST", jsonBody = payload)
+        return try {
+            json.decodeFromString(SurlLink.serializer(), text)
+        } catch (e: Exception) {
+            throw SurlApiException("响应解析失败")
+        }
+    }
+
+    override suspend fun listShort(
+        config: SurlConfig,
+        limit: Int,
+        cursor: String?,
+    ): SurlListResponse {
+        val encodedCursor = if (!cursor.isNullOrBlank()) {
+            "&cursor=" + URLEncoder.encode(cursor, "UTF-8").replace("+", "%20")
+        } else {
+            ""
+        }
+        val text = execute(config, path = "/api/links?limit=$limit$encodedCursor", method = "GET")
+        return try {
+            json.decodeFromString(SurlListResponse.serializer(), text)
+        } catch (e: Exception) {
+            throw SurlApiException("列表解析失败")
+        }
+    }
+
+    override suspend fun deleteShort(config: SurlConfig, slug: String) {
+        val encodedSlug = URLEncoder.encode(slug, "UTF-8").replace("+", "%20")
+        execute(config, path = "/api/links/$encodedSlug", method = "DELETE")
+    }
+
+    private suspend fun execute(
+        config: SurlConfig,
+        path: String,
+        method: String,
+        jsonBody: String? = null,
+    ): String = withContext(Dispatchers.IO) {
+        val base = BaseUrl.normalize(config.base)
+        if (base.isBlank()) {
+            val detail = BaseUrl.errorText(config.base).ifBlank { "未配置短链服务地址" }
+            throw SurlApiException(detail)
+        }
+        if (config.apiToken.isBlank()) {
+            throw SurlApiException("未配置 API Token")
+        }
+
+        val reqBuilder = Request.Builder()
+            .url(base + path)
+            .header("Authorization", "Bearer ${config.apiToken}")
+
+        when (method) {
+            "POST" -> reqBuilder.post((jsonBody ?: "{}").toRequestBody(JSON_MEDIA_TYPE))
+            "DELETE" -> reqBuilder.delete()
+            else -> reqBuilder.get()
+        }
+
+        val response = try {
+            client.newCall(reqBuilder.build()).execute()
+        } catch (e: IOException) {
+            throw SurlApiException(BaseUrl.classifyNetworkError(e))
+        }
+
+        response.use { res ->
+            val bodyText = res.body?.string().orEmpty()
+            if (res.code >= 400) {
+                val parsed = runCatching {
+                    json.decodeFromString(SurlErrorEnvelope.serializer(), bodyText)
+                }.getOrNull()
+                val msg = parsed?.error?.message?.takeIf { it.isNotBlank() }
+                    ?: "请求失败（HTTP ${res.code}）"
+                val code = parsed?.error?.code.orEmpty()
+                throw SurlApiException(msg, code = code, status = res.code)
+            }
+            bodyText
+        }
+    }
+
+    private companion object {
+        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    }
+}
