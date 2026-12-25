@@ -28,10 +28,7 @@ class SurlClient(
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json = surlJson
 
     override suspend fun createShort(
         config: SurlConfig,
@@ -39,10 +36,10 @@ class SurlClient(
         slug: String,
         note: String,
     ): SurlLink {
-        val payload = json.encodeToString(SurlCreateRequest(url = url, slug = slug, note = note))
+        val payload = surlJson.encodeToString(SurlCreateRequest(url = url, slug = slug, note = note))
         val text = execute(config, path = "/api/links", method = "POST", jsonBody = payload)
         return try {
-            json.decodeFromString(SurlLink.serializer(), text)
+            parseLink(text)
         } catch (e: Exception) {
             throw SurlApiException("响应解析失败")
         }
@@ -60,7 +57,7 @@ class SurlClient(
         }
         val text = execute(config, path = "/api/links?limit=$limit$encodedCursor", method = "GET")
         return try {
-            json.decodeFromString(SurlListResponse.serializer(), text)
+            parseListResponse(text)
         } catch (e: Exception) {
             throw SurlApiException("列表解析失败")
         }
@@ -117,7 +114,20 @@ class SurlClient(
         }
     }
 
-    private companion object {
-        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    companion object {
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        internal val surlJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+            coerceInputValues = true
+            isLenient = true
+        }
+
+        internal fun parseLink(text: String): SurlLink =
+            surlJson.decodeFromString(SurlLink.serializer(), text)
+
+        internal fun parseListResponse(text: String): SurlListResponse =
+            surlJson.decodeFromString(SurlListResponse.serializer(), text)
     }
 }

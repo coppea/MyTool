@@ -40,7 +40,7 @@ class SurlConfigTest {
             if (slug == "taken") {
                 throw SurlApiException("conflict", code = "CONFLICT", status = 409)
             }
-            val link = SurlLink(slug = slug.ifBlank { "abc123" }, url = url, note = note, createdAt = "2026-12-25T12:00:00Z")
+            val link = SurlLink(slug = slug.ifBlank { "abc123" }, url = url, note = note, createdAt = 1766644800000L)
             items.add(0, link)
             return link
         }
@@ -97,5 +97,34 @@ class SurlConfigTest {
         // Clear wipes config
         assertTrue(reloaded.clearConfig().isSuccess)
         assertFalse(reloaded.state.value.config.isReady)
+    }
+
+    @Test
+    fun parsesEoShortUrlEpochMillisAndNullableFields() {
+        val listPayload = """
+            {
+              "items": [
+                {"slug": "abc234", "url": "https://example.com/a", "note": "demo", "created_at": 1766644800000},
+                {"slug": "def567", "url": "https://example.com/b", "note": null, "created_at": 1766644700000},
+                {"slug": "ghi789", "url": "https://example.com/c", "created_at": 1766644600000}
+              ],
+              "next_cursor": null
+            }
+        """.trimIndent()
+
+        val list = SurlClient.parseListResponse(listPayload)
+        assertEquals(3, list.items.size)
+        assertEquals(1766644800000L, list.items[0].createdAt)
+        assertEquals("demo", list.items[0].note)
+        assertEquals("", list.items[1].note)
+        assertEquals("", list.items[2].note)
+        assertEquals(null, list.nextCursor)
+
+        val createdPayload = """
+            {"slug":"xyz234","url":"https://example.com/new","note":"","created_at":1766644900000}
+        """.trimIndent()
+        val created = SurlClient.parseLink(createdPayload)
+        assertEquals("xyz234", created.slug)
+        assertEquals(1766644900000L, created.createdAt)
     }
 }
