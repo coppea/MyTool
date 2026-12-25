@@ -27,7 +27,7 @@
 
 ## 迁移路线图
 
-- [x] **阶段 0**：Gradle 9 / AGP 9 / Kotlin 2.3 + Mochi Compose `0.7.0` 底座、新液态玻璃桌面图标、可排序/调宽首页 Bento 宫格、固定 iOS 风格 + 动态取色 + 液态玻璃、Keystore 加密存储、JVM 单测与签名 CI
+- [x] **阶段 0**：Gradle 9 / AGP 9 / Kotlin 2.3 + Mochi Compose `0.7.0` 底座、新液态玻璃桌面图标、可排序/调宽首页 Bento 宫格、纯 iOS 外观（`MochiIosTheme`）+ 液态玻璃、Keystore 加密存储、JVM 单测与签名 CI
 - [ ] **阶段 1**：短链 + 订阅转换（纯离线解析 + 日志视图）
 - [ ] **阶段 2**：订阅管理（滚轮日期、配色、底部面板、日历写入）
 - [ ] **阶段 3**：图传（PhotoPicker、WebP 压缩、灯箱）+ 邮件追踪
