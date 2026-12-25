@@ -1,8 +1,8 @@
-# Self-use app: keep R8 code shrinking, optimization, and resource shrinking; skip obfuscation for readable stack traces
--dontobfuscate
+# Full R8 shrinking, optimization, obfuscation, and resource shrinking are enabled for Release APKs.
 
 # Kotlinx Serialization
--keepattributes *Annotation*, InnerClasses
+-keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod, SourceFile, LineNumberTable
+-renamesourcefileattribute SourceFile
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;

@@ -9,7 +9,7 @@
 - **凭据强隔离、绝不降级明文**：基于原生 Android Keystore (`AES/GCM/NoPadding`) 按 `featureId` 隔离命名空间；Keystore 不可用时抛 `SecureStorageUnavailable`，密文损坏抛 `StoreCorrupt`，多字段写入走 `writeAtomic` 回滚。
 - **仓库零硬编码密钥/域名**：`LeakGuardTest` 在每次 CI 单测中扫描 `src/main`，禁止内置 Token 前缀与私钥头（可通过环境变量 `MYTOOL_LEAK_GUARD_EXTRA` 传入逗号分隔的额外敏感词）。
 - **禁用系统备份 & 零安装权限**：`allowBackup="false"` 与空备份提取规则；应用内更新仅委托系统 `DownloadManager` 下载至公共 `DIRECTORY_DOWNLOADS`，不申请 `REQUEST_INSTALL_PACKAGES` / `WRITE_EXTERNAL_STORAGE` / `FileProvider`。
-- **默认开启 R8 代码优化与资源裁剪**：Release 构建默认 `-PreleaseMinify=true`（使用 `proguard-android-optimize.txt` + `-dontobfuscate`，保留完整瘦身与优化收益并维持可读堆栈），并启用 `localeFilters` 与元数据裁剪；需要调试未裁剪包时可在 Actions 手动触发并关闭 `minify`。
+- **默认开启 R8 完整混淆、优化与资源裁剪**：Release 构建默认 `-PreleaseMinify=true`（使用 `proguard-android-optimize.txt`，保留 `SourceFile`/`LineNumberTable` 并重命名源文件属性以配合 `mapping.txt` 还原堆栈），并启用 `localeFilters` 与元数据裁剪；需要调试未裁剪包时可在 Actions 手动触发并关闭 `minify`。
 
 ## 本地构建说明
 
@@ -26,7 +26,7 @@
 | `KEY_ALIAS` | Key 别名 |
 | `KEY_PASSWORD` | Key 密码 |
 
-推送至 `main` 后会自动禁用 Debug 变体，单次运行 `testReleaseUnitTest` 与 R8 优化裁剪签名 Release 打包，仅上传 `mytool-V*.apk` 并发布到 Releases（元数据内嵌于 Release 正文，自动保留最近 10 个版本）。PR 会自动启用 Gradle Configuration Cache 并执行 `testReleaseUnitTest` 与 `lintRelease`。
+推送至 `main` 后会自动禁用 Debug 变体，单次运行 `testReleaseUnitTest` 与 R8 完整混淆/优化/裁剪签名 Release 打包，发布 `mytool-V*.apk` 到 Releases（元数据内嵌于 Release 正文，自动保留最近 10 个版本），并将 `mapping.txt` 上传为 Actions Artifact（保留 30 天）。PR 会自动启用 Gradle Configuration Cache 并执行 `testReleaseUnitTest` 与 `lintRelease`。
 
 ## 迁移路线图
 

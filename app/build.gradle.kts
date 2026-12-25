@@ -10,7 +10,7 @@ val versionCodeEnv = providers.environmentVariable("MYTOOL_VERSION_CODE").orNull
 val versionNameEnv = providers.environmentVariable("MYTOOL_VERSION_NAME").orNull?.takeIf { it.isNotBlank() } ?: "1.00"
 val versionTagEnv = providers.environmentVariable("MYTOOL_VERSION_TAG").orNull?.takeIf { it.isNotBlank() } ?: "V1.00"
 
-// R8 code shrinking, optimization, and resource shrinking (-dontobfuscate) are enabled by default for slim Release APKs.
+// Full R8 shrinking, optimization, obfuscation, and resource shrinking are enabled by default for slim Release APKs.
 // Pass -PreleaseMinify=false (or toggle workflow_dispatch minify=false) for unshrunk builds.
 val enableReleaseMinify = providers.gradleProperty("releaseMinify").orElse("true").get().toBoolean()
 
