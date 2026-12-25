@@ -20,4 +20,8 @@ sealed interface AppRoute {
     @Serializable
     @SerialName("subs_editor")
     data class SubsEditor(val itemId: String? = null) : AppRoute
+
+    @Serializable
+    @SerialName("bili_detail")
+    data class BiliDetail(val bv: String, val p: Int = 1) : AppRoute
 }

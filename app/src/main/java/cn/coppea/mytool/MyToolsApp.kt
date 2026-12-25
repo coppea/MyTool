@@ -2,6 +2,7 @@ package cn.coppea.mytool
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -9,6 +10,10 @@ import cn.coppea.mytool.core.navigation.AppRoute
 import cn.coppea.mytool.core.registry.FeatureId
 import cn.coppea.mytool.core.registry.FeatureRegistry
 import cn.coppea.mytool.core.theme.MyToolsTheme
+import cn.coppea.mytool.feature.bili.BiliDetailScreen
+import cn.coppea.mytool.feature.bili.BiliRefs
+import cn.coppea.mytool.feature.bili.BiliScreen
+import cn.coppea.mytool.feature.bili.BiliSettingsScreen
 import cn.coppea.mytool.feature.ghpic.GhpicScreen
 import cn.coppea.mytool.feature.ghpic.GhpicSettingsScreen
 import cn.coppea.mytool.feature.home.HomeScreen
@@ -50,7 +55,28 @@ fun MyToolsApp(container: AppContainer) {
                     "${title}设置"
                 }
                 is AppRoute.SubsEditor -> if (decoded.itemId == null) "新建订阅" else "编辑订阅"
+                is AppRoute.BiliDetail -> "总结"
                 else -> "返回"
+            }
+        }
+
+        val sharedEvent by container.sharedEvents.collectAsState()
+        LaunchedEffect(sharedEvent) {
+            val event = sharedEvent ?: return@LaunchedEffect
+            container.consumeSharedText(event.id)
+            if (BiliRefs.looksBili(event.text)) {
+                val feedback = container.biliStore.addFromText(event.text, this)
+                val currentRoute = runCatching {
+                    nav.decodeRoute(nav.mochiNavigator.current)
+                }.getOrNull()
+                if (currentRoute !is AppRoute.Feature || currentRoute.featureKey != FeatureId.BILI.key) {
+                    nav.push(AppRoute.Feature(FeatureId.BILI.key))
+                }
+                if (feedback.message.isNotBlank()) {
+                    toast.show(feedback.message)
+                }
+            } else {
+                toast.show("未识别到 B 站链接")
             }
         }
 
@@ -81,6 +107,18 @@ fun MyToolsApp(container: AppContainer) {
                     val descriptor = FeatureRegistry.byKey(route.featureKey)
                     when (descriptor?.id) {
                         null -> UnavailableRouteScreen(backTitle = backTitle)
+                        FeatureId.BILI -> BiliScreen(
+                            store = container.biliStore,
+                            clipboardHelper = container.clipboardHelper,
+                            toast = toast,
+                            backTitle = backTitle,
+                            onOpenDetail = { bv, p ->
+                                nav.push(AppRoute.BiliDetail(bv = bv, p = p))
+                            },
+                            onOpenSettings = {
+                                nav.push(AppRoute.FeatureSettings(FeatureId.BILI.key))
+                            },
+                        )
                         FeatureId.SUBS -> SubsScreen(
                             store = container.subsStore,
                             toast = toast,
@@ -139,6 +177,12 @@ fun MyToolsApp(container: AppContainer) {
                     val descriptor = FeatureRegistry.byKey(route.featureKey)
                     when (descriptor?.id) {
                         null -> UnavailableRouteScreen(backTitle = backTitle)
+                        FeatureId.BILI -> BiliSettingsScreen(
+                            store = container.biliStore,
+                            toast = toast,
+                            backTitle = backTitle,
+                            onSaved = { nav.pop() },
+                        )
                         FeatureId.SUBS -> SubsSettingsScreen(
                             store = container.subsStore,
                             toast = toast,
@@ -177,6 +221,17 @@ fun MyToolsApp(container: AppContainer) {
                         toast = toast,
                         backTitle = backTitle,
                         onDone = { nav.pop() },
+                    )
+                }
+
+                entry<AppRoute.BiliDetail> { route ->
+                    BiliDetailScreen(
+                        bv = route.bv,
+                        p = route.p,
+                        store = container.biliStore,
+                        clipboardHelper = container.clipboardHelper,
+                        toast = toast,
+                        backTitle = backTitle,
                     )
                 }
             }
