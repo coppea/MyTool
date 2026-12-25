@@ -35,14 +35,14 @@ object SubsCalculator {
     const val DEFAULT_LEAD_DAYS = 7
 
     val PALETTE: List<String> = listOf(
-        "#f97316",
-        "#16a34a",
-        "#2563eb",
-        "#7c3aed",
+        "#e67700",
+        "#248a3d",
+        "#007aff",
+        "#af52de",
         "#0d9488",
-        "#db2777",
-        "#ca8a04",
-        "#475569",
+        "#d6336c",
+        "#5856d6",
+        "#636366",
     )
 
     private val DAY_RE = Regex("^(\\d{4})-(\\d{2})-(\\d{2})$")

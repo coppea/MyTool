@@ -148,6 +148,6 @@ class SurlConfigTest {
         val idx1 = SurlVisuals.colorIndexFor(withNote)
         val idx2 = SurlVisuals.colorIndexFor(noNote)
         assertEquals(idx1, idx2)
-        assertTrue(idx1 in SurlVisuals.PALETTE_ARGB.indices)
+        assertTrue(idx1 in 0 until SurlVisuals.PALETTE_SIZE)
     }
 }

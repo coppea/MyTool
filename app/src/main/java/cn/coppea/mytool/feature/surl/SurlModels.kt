@@ -74,16 +74,7 @@ data class SurlUiState(
 )
 
 object SurlVisuals {
-    val PALETTE_ARGB: List<Long> = listOf(
-        0xFF2563EBL,
-        0xFF7C3AEDL,
-        0xFF0D9488L,
-        0xFF16A34AL,
-        0xFFF97316L,
-        0xFFDB2777L,
-        0xFFCA8A04L,
-        0xFF475569L,
-    )
+    const val PALETTE_SIZE: Int = 8
 
     private val ICON_RULES: List<Pair<List<String>, String>> = listOf(
         listOf("github", "gitlab", "gitee", "bitbucket", "stackoverflow", "codepen", "npmjs", "pypi") to "code",
@@ -115,6 +106,6 @@ object SurlVisuals {
 
     fun colorIndexFor(link: SurlLink): Int {
         val key = extractHost(link.url).ifEmpty { link.slug }
-        return (key.hashCode() and 0x7FFFFFFF) % PALETTE_ARGB.size
+        return (key.hashCode() and 0x7FFFFFFF) % PALETTE_SIZE
     }
 }

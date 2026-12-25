@@ -1,7 +1,6 @@
 package cn.coppea.mytool.feature.subs
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -31,6 +29,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.coppea.mytool.core.ui.MochiPalette
+import cn.coppea.mytool.core.ui.MochiPill
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiBarIconButton
@@ -62,15 +62,8 @@ import ui.feice.mochi.list.MochiSwipeAction
 import ui.feice.mochi.list.MochiSwipeRow
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiCompactTitleScaffold
-import ui.feice.mochi.shape.MochiCapsule
+import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
-
-private val IosDestructiveRed = Color(0xFFFF3B30)
-private val StatusWarnAmber = Color(0xFFD97706)
-private val StatusIncomeGreen = Color(0xFF16A34A)
-private val AutoRenewBlue = Color(0xFF2563EB)
-private val HeroCardColor = Color(0xFF161922)
-private val HeroCardColorDark = Color(0xFF1C1C1E)
 
 @Composable
 fun SubsScreen(
@@ -225,18 +218,21 @@ fun SubsScreen(
 
                     else -> {
                         val cs = MochiTheme.colorScheme
+                        val red = MochiPalette.Red.resolve(cs.isDark)
+                        val amber = MochiPalette.Amber.resolve(cs.isDark)
+                        val green = MochiPalette.Green.resolve(cs.isDark)
                         filteredItems.forEach { item ->
                             val status = SubsCalculator.statusOf(item)
                             val isIncome = SubsDirection.fromWire(item.direction) == SubsDirection.INCOME
                             val hasAlertChip = status.tone != SubsStatusTone.NORMAL
                             val toneColor = when (status.tone) {
-                                SubsStatusTone.ERROR -> IosDestructiveRed
-                                SubsStatusTone.WARN -> StatusWarnAmber
+                                SubsStatusTone.ERROR -> red
+                                SubsStatusTone.WARN -> amber
                                 SubsStatusTone.NORMAL -> cs.onSurfaceVariant
                             }
                             val deleteAction = MochiSwipeAction(
                                 label = "删除",
-                                color = IosDestructiveRed,
+                                color = red,
                                 onClick = { pendingDelete = item },
                                 icon = { tint -> MochiLucideIcon("trash-2", size = 18.dp, tint = tint) },
                             )
@@ -250,15 +246,15 @@ fun SubsScreen(
                                     },
                                     chevron = true,
                                     leadingStyle = MochiListLeadingStyle.Tile,
-                                    leadingSize = 40.dp,
-                                    leading = { SubsIconBadge(item = item, size = 40.dp, iconSize = 20.dp) },
+                                    leadingSize = 38.dp,
+                                    leading = { SubsIconBadge(item = item, size = 38.dp, iconSize = 19.dp) },
                                     trailing = {
                                         Text(
                                             text = SubsCalculator.amountText(item),
                                             style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.SemiBold),
                                             color = when {
                                                 item.price == 0.0 -> cs.onSurfaceVariant
-                                                isIncome -> StatusIncomeGreen
+                                                isIncome -> green
                                                 else -> cs.onSurface
                                             },
                                         )
@@ -267,7 +263,7 @@ fun SubsScreen(
                                         {
                                             MochiListStatusChip(
                                                 text = status.text,
-                                                containerColor = toneColor.copy(alpha = if (cs.isDark) 0.24f else 0.13f),
+                                                containerColor = toneColor.copy(alpha = if (cs.isDark) 0.22f else 0.12f),
                                                 contentColor = toneColor,
                                             )
                                         }
@@ -360,10 +356,12 @@ private fun HeroSummaryCard(
     yearlyMode: Boolean,
     onSelectMode: (Int) -> Unit,
 ) {
-    val bgColor = if (MochiTheme.colorScheme.isDark) HeroCardColorDark else HeroCardColor
+    val cs = MochiTheme.colorScheme
+    val bgColor = MochiDefaults.groupedContainer()
     val net = if (yearlyMode) summary.yearlyNet else summary.monthlyNet
     val exp = if (yearlyMode) summary.yearlyExpense else summary.monthlyExpense
     val inc = if (yearlyMode) summary.yearlyIncome else summary.monthlyIncome
+    val green = MochiPalette.Green.resolve(cs.isDark)
 
     Column(
         modifier = Modifier
@@ -381,7 +379,7 @@ private fun HeroSummaryCard(
             Text(
                 text = if (yearlyMode) "年均净支出" else "月均净支出",
                 style = MochiTheme.textStyles.subhead,
-                color = Color.White.copy(alpha = 0.72f),
+                color = cs.onSurfaceVariant,
             )
             MochiSegmentedControl(
                 selectedIndex = if (yearlyMode) 1 else 0,
@@ -397,7 +395,7 @@ private fun HeroSummaryCard(
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.5).sp,
             ),
-            color = Color.White,
+            color = cs.onSurface,
         )
 
         Row(
@@ -407,12 +405,12 @@ private fun HeroSummaryCard(
             Text(
                 text = "支出 ${SubsCalculator.fmtMoney(exp)}",
                 style = MochiTheme.textStyles.footnote,
-                color = Color.White.copy(alpha = 0.72f),
+                color = cs.onSurfaceVariant,
             )
             Text(
                 text = "收入 ${SubsCalculator.fmtMoney(inc)}",
                 style = MochiTheme.textStyles.footnote,
-                color = Color.White.copy(alpha = 0.72f),
+                color = if (inc > 0.0) green else cs.onSurfaceVariant,
             )
         }
     }
@@ -426,8 +424,12 @@ private fun SubsDetailBody(
     onRenewWithNextPrice: () -> Unit,
 ) {
     val cs = MochiTheme.colorScheme
+    val red = MochiPalette.Red.resolve(cs.isDark)
+    val amber = MochiPalette.Amber.resolve(cs.isDark)
+    val green = MochiPalette.Green.resolve(cs.isDark)
+    val blue = MochiPalette.Blue.resolve(cs.isDark)
     val hex = remember(item.id, item.color) { SubsCalculator.resolveColorHex(item) }
-    val accent = remember(hex) { parseHexColor(hex) }
+    val accent = remember(hex, cs.isDark) { MochiPalette.resolveHex(hex, cs.isDark) }
     val kindLabel = SubsKind.fromWire(item.kind).label
     val isIncome = SubsDirection.fromWire(item.direction) == SubsDirection.INCOME
     val dirLabel = SubsDirection.fromWire(item.direction).label
@@ -443,23 +445,23 @@ private fun SubsDetailBody(
         secondary = cs.onSurfaceVariant,
     )
     val statusColor = when (status.tone) {
-        SubsStatusTone.ERROR -> IosDestructiveRed
-        SubsStatusTone.WARN -> StatusWarnAmber
+        SubsStatusTone.ERROR -> red
+        SubsStatusTone.WARN -> amber
         SubsStatusTone.NORMAL -> cs.onSurfaceVariant
     }
     val statusBg = when (status.tone) {
-        SubsStatusTone.ERROR -> IosDestructiveRed.copy(alpha = if (cs.isDark) 0.24f else 0.13f)
-        SubsStatusTone.WARN -> StatusWarnAmber.copy(alpha = if (cs.isDark) 0.24f else 0.13f)
+        SubsStatusTone.ERROR -> red.copy(alpha = if (cs.isDark) 0.22f else 0.12f)
+        SubsStatusTone.WARN -> amber.copy(alpha = if (cs.isDark) 0.22f else 0.12f)
         SubsStatusTone.NORMAL -> cs.surfaceVariant.copy(alpha = if (cs.isDark) 0.55f else 0.7f)
     }
     val dateValueColor = when (status.tone) {
-        SubsStatusTone.ERROR -> IosDestructiveRed
-        SubsStatusTone.WARN -> StatusWarnAmber
+        SubsStatusTone.ERROR -> red
+        SubsStatusTone.WARN -> amber
         SubsStatusTone.NORMAL -> cs.onSurface
     }
     val dateIconColor = when (status.tone) {
-        SubsStatusTone.ERROR -> IosDestructiveRed
-        SubsStatusTone.WARN -> StatusWarnAmber
+        SubsStatusTone.ERROR -> red
+        SubsStatusTone.WARN -> amber
         SubsStatusTone.NORMAL -> accent
     }
 
@@ -467,13 +469,12 @@ private fun SubsDetailBody(
         verticalArrangement = Arrangement.spacedBy(18.dp),
         modifier = Modifier.padding(bottom = 16.dp),
     ) {
-        // Layer 1: Hero summary card
+        // Layer 1: Borderless hero summary card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(MochiTheme.shapes.large)
+                .clip(MochiTheme.shapes.largeIncreased)
                 .background(cardBg)
-                .border(0.5.dp, cs.outlineVariant.copy(alpha = 0.45f), MochiTheme.shapes.large)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -492,7 +493,7 @@ private fun SubsDetailBody(
                             style = MochiTheme.textStyles.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = when {
                                 item.price == 0.0 -> cs.onSurfaceVariant
-                                isIncome -> StatusIncomeGreen
+                                isIncome -> green
                                 else -> cs.onSurface
                             },
                         )
@@ -507,21 +508,19 @@ private fun SubsDetailBody(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SubsTagPill(
+                        MochiPill(
                             text = kindLabel,
                             tint = accent,
-                            bg = accent.copy(alpha = if (cs.isDark) 0.22f else 0.12f),
                         )
-                        SubsTagPill(
+                        MochiPill(
                             text = status.text,
                             tint = statusColor,
-                            bg = statusBg,
+                            containerColor = statusBg,
                         )
                         if (!item.once && item.autoRenew) {
-                            SubsTagPill(
+                            MochiPill(
                                 text = "自动续费",
-                                tint = AutoRenewBlue,
-                                bg = AutoRenewBlue.copy(alpha = if (cs.isDark) 0.22f else 0.12f),
+                                tint = blue,
                             )
                         }
                     }
@@ -545,13 +544,13 @@ private fun SubsDetailBody(
                     MochiLucideIcon(
                         name = if (isIncome) "arrow-down-left" else "arrow-up-right",
                         size = 18.dp,
-                        tint = if (isIncome) StatusIncomeGreen else accent,
+                        tint = if (isIncome) green else accent,
                     )
                 },
                 trailing = {
                     DetailValueText(
                         text = dirLabel,
-                        color = if (isIncome) StatusIncomeGreen else cs.onSurface,
+                        color = if (isIncome) green else cs.onSurface,
                     )
                 },
             )
@@ -583,13 +582,13 @@ private fun SubsDetailBody(
                         MochiLucideIcon(
                             name = "refresh-cw",
                             size = 18.dp,
-                            tint = if (item.autoRenew) StatusIncomeGreen else cs.onSurfaceVariant,
+                            tint = if (item.autoRenew) green else cs.onSurfaceVariant,
                         )
                     },
                     trailing = {
                         DetailValueText(
                             text = if (item.autoRenew) "已开启" else "未开启",
-                            color = if (item.autoRenew) StatusIncomeGreen else cs.onSurfaceVariant,
+                            color = if (item.autoRenew) green else cs.onSurfaceVariant,
                         )
                     },
                 )
@@ -598,8 +597,8 @@ private fun SubsDetailBody(
                 MochiListRow(
                     title = "调价预告",
                     subtitle = "${item.rateUntil} 起调整",
-                    leading = { MochiLucideIcon("trending-up", size = 18.dp, tint = StatusWarnAmber) },
-                    trailing = { DetailValueText(SubsCalculator.fmtMoney(item.nextPrice!!), color = StatusWarnAmber) },
+                    leading = { MochiLucideIcon("trending-up", size = 18.dp, tint = amber) },
+                    trailing = { DetailValueText(SubsCalculator.fmtMoney(item.nextPrice!!), color = amber) },
                 )
             }
         }
@@ -657,28 +656,6 @@ private fun SubsDetailBody(
 }
 
 @Composable
-private fun SubsTagPill(
-    text: String,
-    tint: Color,
-    bg: Color,
-) {
-    Box(
-        modifier = Modifier
-            .clip(MochiCapsule)
-            .background(bg)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
-            color = tint,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
 private fun DetailValueText(
     text: String,
     color: Color = MochiTheme.colorScheme.onSurface,
@@ -689,10 +666,4 @@ private fun DetailValueText(
         color = color,
         maxLines = 1,
     )
-}
-
-internal fun parseHexColor(hex: String): Color {
-    val clean = hex.trim().removePrefix("#")
-    val rgb = clean.toLongOrNull(16) ?: 0x2563EBL
-    return Color((0xFF000000L or rgb).toInt())
 }

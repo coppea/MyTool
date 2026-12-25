@@ -1,7 +1,6 @@
 package cn.coppea.mytool.feature.subs
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -30,6 +28,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import cn.coppea.mytool.core.ui.MochiIconTileShape
+import cn.coppea.mytool.core.ui.MochiPalette
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
@@ -56,12 +56,13 @@ import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.picker.MochiColorWell
 import ui.feice.mochi.picker.MochiDateField
 import ui.feice.mochi.shape.MochiCapsule
+import ui.feice.mochi.shape.mochiBorder
 import ui.feice.mochi.theme.MochiTheme
 import java.time.LocalDate
 import java.util.Locale
 import java.util.UUID
 
-private val PaletteColors: List<Color> = SubsCalculator.PALETTE.map(::parseHexColor)
+private val PaletteColors: List<Color> = SubsCalculator.PALETTE.map(MochiPalette::parseHex)
 
 @Composable
 fun SubsEditorScreen(
@@ -136,13 +137,10 @@ fun SubsEditorScreen(
     var errorText by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
 
+    val isDark = MochiTheme.colorScheme.isDark
     val colorSheetState = rememberMochiSheetState()
-    val effectiveColor = remember(customColorHex, existing?.id) {
-        if (customColorHex.isNotBlank()) {
-            parseHexColor(customColorHex)
-        } else {
-            parseHexColor(SubsCalculator.PALETTE[0])
-        }
+    val effectiveColor = remember(customColorHex, existing?.id, isDark) {
+        MochiPalette.resolveHex(customColorHex.ifBlank { SubsCalculator.PALETTE[0] }, isDark)
     }
     val previewIconName = remember(selectedIcon, name, kindIdx) {
         selectedIcon.ifBlank {
@@ -420,13 +418,13 @@ fun SubsEditorScreen(
                     "已选 · ${SubsIcons.labelFor(selectedIcon) ?: selectedIcon}"
                 },
                 leadingStyle = MochiListLeadingStyle.Tile,
-                leadingSize = 36.dp,
+                leadingSize = 38.dp,
                 leading = {
                     SubsIconTile(
                         iconName = previewIconName,
                         accent = effectiveColor,
-                        size = 36.dp,
-                        iconSize = 18.dp,
+                        size = 38.dp,
+                        iconSize = 19.dp,
                     )
                 },
                 trailing = if (selectedIcon.isNotBlank()) {
@@ -515,7 +513,6 @@ private fun SubsIconPickerGrid(
     onSelect: (String) -> Unit,
 ) {
     val cs = MochiTheme.colorScheme
-    val tileShape = RoundedCornerShape(12.dp)
     val rows = remember { SubsIcons.CHOICES.chunked(6) }
 
     Column(
@@ -536,26 +533,28 @@ private fun SubsIconPickerGrid(
                     val isAutoActive = selectedIcon.isBlank() && choice.key == autoIcon
                     val isActive = isExplicit || isAutoActive
                     val bg = if (isActive) {
-                        accent.copy(alpha = if (cs.isDark) 0.24f else 0.14f)
+                        accent.copy(alpha = if (cs.isDark) 0.22f else 0.12f)
                     } else {
                         cs.surfaceVariant.copy(alpha = if (cs.isDark) 0.35f else 0.45f)
                     }
-                    val borderColor = when {
+                    val ringColor = when {
                         isExplicit -> accent
                         isAutoActive -> accent.copy(alpha = 0.45f)
-                        else -> Color.Transparent
+                        else -> null
                     }
 
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .clip(tileShape)
+                            .clip(MochiIconTileShape)
                             .background(bg)
-                            .border(
-                                width = if (isActive) 1.5.dp else 0.dp,
-                                color = borderColor,
-                                shape = tileShape,
-                            )
+                            .let { base ->
+                                if (ringColor != null) {
+                                    base.mochiBorder(1.5.dp, ringColor, MochiIconTileShape)
+                                } else {
+                                    base
+                                }
+                            }
                             .clickable { onSelect(choice.key) }
                             .semantics { contentDescription = choice.label },
                         contentAlignment = Alignment.Center,

@@ -1,22 +1,15 @@
 package cn.coppea.mytool.feature.subs
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.icons.rememberMochiLucideIcon
-import ui.feice.mochi.theme.MochiTheme
+import cn.coppea.mytool.core.ui.MochiIconTile
+import cn.coppea.mytool.core.ui.MochiPalette
 import java.util.Locale
+import ui.feice.mochi.theme.MochiTheme
 
 data class SubsIconChoice(
     val key: String,
@@ -104,48 +97,36 @@ fun SubsIconTile(
     iconName: String,
     accent: Color,
     fallbackIconName: String = "layers",
-    size: Dp = 40.dp,
-    iconSize: Dp = 20.dp,
+    size: Dp = 38.dp,
+    iconSize: Dp = 19.dp,
     modifier: Modifier = Modifier,
 ) {
-    val isDark = MochiTheme.colorScheme.isDark
-    val shape = RoundedCornerShape(size * 0.27f)
-    val bg = accent.copy(alpha = if (isDark) 0.22f else 0.13f)
-    val borderColor = accent.copy(alpha = if (isDark) 0.34f else 0.22f)
-    val resolvedVector = rememberMochiLucideIcon(iconName)
-    val safeName = if (resolvedVector != null) iconName else fallbackIconName
-
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(shape)
-            .background(bg)
-            .border(0.75.dp, borderColor, shape),
-        contentAlignment = Alignment.Center,
-    ) {
-        MochiLucideIcon(
-            name = safeName,
-            size = iconSize,
-            tint = accent,
-        )
-    }
+    MochiIconTile(
+        iconName = iconName,
+        tint = accent,
+        fallbackIconName = fallbackIconName,
+        size = size,
+        iconSize = iconSize,
+        modifier = modifier,
+    )
 }
 
 @Composable
 fun SubsIconBadge(
     item: SubsItem,
-    size: Dp = 40.dp,
-    iconSize: Dp = 20.dp,
+    size: Dp = 38.dp,
+    iconSize: Dp = 19.dp,
     modifier: Modifier = Modifier,
 ) {
+    val isDark = MochiTheme.colorScheme.isDark
     val hex = remember(item.id, item.color) { SubsCalculator.resolveColorHex(item) }
-    val accent = remember(hex) { parseHexColor(hex) }
+    val accent = remember(hex, isDark) { MochiPalette.resolveHex(hex, isDark) }
     val iconName = remember(item.icon, item.name, item.kind) { SubsIcons.resolveIconName(item) }
     val fallback = remember(item.kind) { SubsIcons.defaultForKind(item.kind) }
 
-    SubsIconTile(
+    MochiIconTile(
         iconName = iconName,
-        accent = accent,
+        tint = accent,
         fallbackIconName = fallback,
         size = size,
         iconSize = iconSize,

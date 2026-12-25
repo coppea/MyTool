@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cn.coppea.mytool.BuildConfig
 import cn.coppea.mytool.core.registry.FeatureDescriptor
+import cn.coppea.mytool.core.ui.MochiIconTileShape
 import kotlinx.collections.immutable.toImmutableList
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.Text
@@ -117,7 +118,7 @@ private fun FeatureTile(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(MochiTheme.shapes.medium)
+                    .clip(MochiIconTileShape)
                     .background(MochiTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
