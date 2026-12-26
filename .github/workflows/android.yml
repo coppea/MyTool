@@ -48,6 +48,26 @@ jobs:
           gradle-version: '9.3.0'
           cache-read-only: true
 
+      - name: 下载最新版 mihomo 用于内核校验
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          META=$(gh api repos/MetaCubeX/mihomo/releases/latest)
+          TAG=$(printf '%s' "$META" | jq -r '.tag_name')
+          URL=$(printf '%s' "$META" | jq -r '.assets[] | select(.name | test("^mihomo-linux-amd64-compatible-v.*\\.gz$")) | .browser_download_url' | head -n 1)
+          if [ -z "$URL" ]; then
+            URL=$(printf '%s' "$META" | jq -r '.assets[] | select(.name | test("^mihomo-linux-amd64-v.*\\.gz$")) | .browser_download_url' | head -n 1)
+          fi
+          if [ -z "$URL" ]; then
+            echo "::error::未在 MetaCubeX/mihomo 最新 Release ($TAG) 中找到 linux-amd64 资产"
+            exit 1
+          fi
+          curl -fsSL "$URL" | gunzip > /tmp/mihomo
+          chmod +x /tmp/mihomo
+          /tmp/mihomo -v
+          echo "MIHOMO_BIN=/tmp/mihomo" >> "$GITHUB_ENV"
+
       - name: 运行 Release 单测与 Lint
         run: gradle testReleaseUnitTest lintRelease
 
@@ -103,6 +123,27 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: echo "$KEYSTORE_BASE64" | base64 -d > app/keystore.jks
+
+      - name: 下载最新版 mihomo 用于内核校验
+        if: steps.guard.outputs.has == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          META=$(gh api repos/MetaCubeX/mihomo/releases/latest)
+          TAG=$(printf '%s' "$META" | jq -r '.tag_name')
+          URL=$(printf '%s' "$META" | jq -r '.assets[] | select(.name | test("^mihomo-linux-amd64-compatible-v.*\\.gz$")) | .browser_download_url' | head -n 1)
+          if [ -z "$URL" ]; then
+            URL=$(printf '%s' "$META" | jq -r '.assets[] | select(.name | test("^mihomo-linux-amd64-v.*\\.gz$")) | .browser_download_url' | head -n 1)
+          fi
+          if [ -z "$URL" ]; then
+            echo "::error::未在 MetaCubeX/mihomo 最新 Release ($TAG) 中找到 linux-amd64 资产"
+            exit 1
+          fi
+          curl -fsSL "$URL" | gunzip > /tmp/mihomo
+          chmod +x /tmp/mihomo
+          /tmp/mihomo -v
+          echo "MIHOMO_BIN=/tmp/mihomo" >> "$GITHUB_ENV"
 
       - name: 执行 Release 单测与签名打包
         if: steps.guard.outputs.has == 'true'

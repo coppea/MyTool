@@ -3,9 +3,13 @@ package cn.coppea.mytool.feature.subconv
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.Base64
@@ -17,7 +21,7 @@ import java.util.Base64
  * Supports `vless` and `ss` and outputs single-line `- {...}` YAML entries (no `proxies:` header).
  */
 object Sub2ClashEngine {
-    const val RULES_VERSION = "mihomo-2026-10"
+    const val RULES_VERSION = "mihomo-2026-12"
     val SUPPORTED: List<String> = listOf("vless", "ss")
     const val MAX_INPUT_CHARS: Int = 512 * 1024
     const val SUB_URL_HINT =
@@ -32,22 +36,27 @@ object Sub2ClashEngine {
     )
     private val REALITY_KEY_RE = Regex("^[A-Za-z0-9_+/-]{43}$")
     private val HEX_RE = Regex("^[0-9a-f]+$", RegexOption.IGNORE_CASE)
+    private val DOMAIN_RE = Regex(
+        "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$",
+        RegexOption.IGNORE_CASE,
+    )
     private val BOOL_TRUE_RE = Regex("^(true|1|yes|on)$", RegexOption.IGNORE_CASE)
     private val BOOL_FALSE_RE = Regex("^(0|false|no|off)$", RegexOption.IGNORE_CASE)
     private val YAML_HEADER_RE = Regex("^proxies:\\s*$")
 
     private val UPSTREAM_UNSUPPORTED: Map<String, String> = mapOf(
         "pqv" to "ML-DSA-65 后量子证书验证公钥（Xray PR #4915），mihomo 无对应字段",
+        "mode=multi" to "mihomo gRPC 仅使用 gun 模式，已自动按 gun 兼容",
     )
 
     private val KNOWN_TRANSPORT: Set<String> = setOf(
-        "type", "headerType", "host", "path", "serviceName", "mode", "ed", "eh", "quicSecurity",
+        "type", "headerType", "host", "path", "serviceName", "authority", "mode", "ed", "eh", "quicSecurity", "extra",
     )
 
     private val KNOWN_VLESS: Set<String> = KNOWN_TRANSPORT + setOf(
         "encryption", "flow", "security", "sni", "peer", "fp", "alpn",
         "allowInsecure", "insecure", "pbk", "sid", "spx",
-        "support-x25519mlkem768", "packetEncoding",
+        "support-x25519mlkem768", "packetEncoding", "ech",
     )
 
     private val KNOWN_SS: Set<String> = setOf("plugin", "uot", "udp", "type", "security")
@@ -224,13 +233,8 @@ object Sub2ClashEngine {
         var duplicated = 0
 
         for (p in proxies) {
-            val type = p.stringOrEmpty("type")
-            val server = p.stringOrEmpty("server")
-            val port = p["port"]?.jsonPrimitive?.content.orEmpty()
-            val cred = p.stringOrEmpty("uuid").ifEmpty { p.stringOrEmpty("password") }
-            val network = p.stringOrEmpty("network")
-            val wsPath = (p["ws-opts"] as? JsonObject)?.stringOrEmpty("path").orEmpty()
-            val key = listOf(type, server, port, cred, network, wsPath).joinToString("|")
+            val withoutName = JsonObject(p.filterKeys { it != "name" })
+            val key = compactJson.encodeToString(JsonElement.serializer(), canonicalize(withoutName))
             if (!seen.add(key)) {
                 duplicated += 1
                 continue
@@ -315,7 +319,7 @@ object Sub2ClashEngine {
                 throw IllegalArgumentException("flow 需要 TLS / REALITY（security=none 时 XTLS 流控不生效）")
             }
             val net = (query["type"] ?: "tcp").trim().lowercase()
-            if (net.isNotEmpty() && net != "tcp" && net != "none") {
+            if (net.isNotEmpty() && net != "tcp" && net != "raw" && net != "none") {
                 throw IllegalArgumentException("flow 只能配 tcp 传输（当前 type=$net）")
             }
         }
@@ -335,14 +339,21 @@ object Sub2ClashEngine {
             map["encryption"] = JsonPrimitive(enc)
         }
 
-        applyTransport(map, query)
+        applyTransport(map, query, ctx)
 
-        val sni = query["sni"].orEmpty().ifBlank { query["peer"].orEmpty() }
+        val sni = query["sni"].orEmpty().trim().ifBlank { query["peer"].orEmpty().trim() }
         val network = (map["network"] as? JsonPrimitive)?.content.orEmpty()
         if (sni.isNotBlank()) {
             map["servername"] = JsonPrimitive(sni)
-        } else if (network == "ws" && !query["host"].isNullOrBlank()) {
-            map["servername"] = JsonPrimitive(query["host"])
+        } else if (security != "none") {
+            val fallbackHost = when (network) {
+                "grpc" -> query["authority"].orEmpty().trim().ifBlank { query["host"].orEmpty().trim() }
+                "ws", "h2", "http", "xhttp" -> query["host"].orEmpty().split(',').firstOrNull()?.trim().orEmpty()
+                else -> ""
+            }
+            if (fallbackHost.isNotBlank()) {
+                map["servername"] = JsonPrimitive(fallbackHost)
+            }
         }
 
         map.putString("client-fingerprint", query["fp"])
@@ -354,13 +365,18 @@ object Sub2ClashEngine {
             map["skip-cert-verify"] = JsonPrimitive(parseBool(rawInsecure))
         }
         map.putString("packet-encoding", mapPacketEncoding(query["packetEncoding"]))
+        applyEch(map, query["ech"], security)
         applyReality(map, query, security)
         return JsonObject(map)
     }
 
-    private fun applyTransport(p: MutableMap<String, JsonElement>, query: Map<String, String>) {
+    private fun applyTransport(
+        p: MutableMap<String, JsonElement>,
+        query: Map<String, String>,
+        ctx: ParseContext,
+    ) {
         var raw = (query["type"] ?: "tcp").trim().lowercase()
-        if (raw.isEmpty() || raw == "none") raw = "tcp"
+        if (raw.isEmpty() || raw == "none" || raw == "raw") raw = "tcp"
         var httpUpgrade = false
         if (raw == "httpupgrade") {
             raw = "ws"
@@ -388,7 +404,41 @@ object Sub2ClashEngine {
 
             "ws" -> {
                 val o = LinkedHashMap<String, JsonElement>()
-                o["path"] = JsonPrimitive(query["path"].orEmpty().ifEmpty { "/" })
+                var wsPath = query["path"].orEmpty().ifEmpty { "/" }
+                var edRaw = query["ed"]
+                var ehRaw = query["eh"]
+                if (wsPath.contains('?')) {
+                    val basePath = wsPath.substringBefore('?').ifEmpty { "/" }
+                    val pathQuery = wsPath.substringAfter('?')
+                    val remaining = mutableListOf<String>()
+                    for (part in pathQuery.split('&')) {
+                        if (part.isEmpty()) continue
+                        val eq = part.indexOf('=')
+                        val key = if (eq < 0) part else part.substring(0, eq)
+                        val value = if (eq < 0) "" else part.substring(eq + 1)
+                        when {
+                            key.equals("ed", ignoreCase = true) -> {
+                                if (edRaw.isNullOrBlank()) {
+                                    edRaw = value
+                                } else if ((parseInt(value) ?: 0) <= 0) {
+                                    remaining.add(part)
+                                }
+                            }
+
+                            key.equals("eh", ignoreCase = true) -> {
+                                if (ehRaw.isNullOrBlank()) {
+                                    ehRaw = value
+                                } else {
+                                    remaining.add(part)
+                                }
+                            }
+
+                            else -> remaining.add(part)
+                        }
+                    }
+                    wsPath = if (remaining.isEmpty()) basePath else "$basePath?${remaining.joinToString("&")}"
+                }
+                o["path"] = JsonPrimitive(wsPath)
                 val hostHeader = query["host"].orEmpty()
                 if (hostHeader.isNotEmpty()) {
                     o["headers"] = JsonObject(mapOf("Host" to JsonPrimitive(hostHeader)))
@@ -396,11 +446,11 @@ object Sub2ClashEngine {
                 if (httpUpgrade) {
                     o["v2ray-http-upgrade"] = JsonPrimitive(true)
                 }
-                val ed = parseInt(query["ed"])
+                val ed = parseInt(edRaw)
                 if (ed != null && ed > 0) {
                     o["max-early-data"] = JsonPrimitive(ed)
                     o["early-data-header-name"] = JsonPrimitive(
-                        query["eh"].orEmpty().ifEmpty { "Sec-WebSocket-Protocol" },
+                        ehRaw.orEmpty().ifEmpty { "Sec-WebSocket-Protocol" },
                     )
                 }
                 p["network"] = JsonPrimitive("ws")
@@ -409,7 +459,16 @@ object Sub2ClashEngine {
 
             "grpc" -> {
                 val mode = query["mode"].orEmpty().trim().lowercase()
-                if (mode.isNotEmpty() && mode != "gun") {
+                if (mode == "multi") {
+                    ctx.unknown.add(
+                        UnknownParamInfo(
+                            name = "",
+                            params = listOf("mode=multi"),
+                            upstream = listOf("mode=multi"),
+                            mlkemOn = false,
+                        ),
+                    )
+                } else if (mode.isNotEmpty() && mode != "gun") {
                     throw IllegalArgumentException("grpc mode=$mode 不支持（mihomo 只认 gun）")
                 }
                 val o = LinkedHashMap<String, JsonElement>()
@@ -434,12 +493,245 @@ object Sub2ClashEngine {
                 o["path"] = JsonPrimitive(query["path"].orEmpty().ifEmpty { "/" })
                 o.putString("host", query["host"])
                 o.putString("mode", query["mode"])
+                applyXhttpExtra(o, query["extra"], ctx)
                 p["network"] = JsonPrimitive("xhttp")
                 p["xhttp-opts"] = JsonObject(o)
             }
 
             else -> throw IllegalArgumentException("传输层 $raw 暂不支持（mihomo 只认 tcp / ws / grpc / h2 / xhttp）")
         }
+    }
+
+    private fun applyEch(
+        p: MutableMap<String, JsonElement>,
+        raw: String?,
+        security: String,
+    ) {
+        val echRaw = raw?.trim().orEmpty()
+        if (echRaw.isEmpty() || BOOL_FALSE_RE.matches(echRaw)) return
+        if (security == "none") {
+            throw IllegalArgumentException("带了 ech 但 security=none：ECH 需要 TLS")
+        }
+        buildEchOpts(echRaw)?.let { p["ech-opts"] = it }
+    }
+
+    private fun buildEchOpts(raw: String): JsonObject? {
+        val echRaw = raw.trim()
+        if (echRaw.isEmpty() || BOOL_FALSE_RE.matches(echRaw)) return null
+        val eo = LinkedHashMap<String, JsonElement>()
+        eo["enable"] = JsonPrimitive(true)
+        when {
+            BOOL_TRUE_RE.matches(echRaw) -> Unit
+            isDynamicDohEch(echRaw) -> {
+                val domain = echRaw.substringBefore('+').trim()
+                if (domain.isNotEmpty()) eo["query-server-name"] = JsonPrimitive(domain)
+            }
+            DOMAIN_RE.matches(echRaw) -> eo["query-server-name"] = JsonPrimitive(echRaw)
+            else -> eo["config"] = JsonPrimitive(echRaw)
+        }
+        return JsonObject(eo)
+    }
+
+    private fun isDynamicDohEch(raw: String): Boolean {
+        val idx = raw.indexOf('+')
+        if (idx <= 0) return false
+        val domain = raw.substring(0, idx).trim()
+        val doh = raw.substring(idx + 1).trim()
+        return DOMAIN_RE.matches(domain) && doh.contains("://")
+    }
+
+    private fun applyXhttpExtra(
+        target: MutableMap<String, JsonElement>,
+        extraRaw: String?,
+        ctx: ParseContext,
+    ) {
+        if (extraRaw.isNullOrBlank()) return
+        val el = try {
+            compactJson.parseToJsonElement(extraRaw)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("xhttp extra 不是合法 JSON 对象")
+        }
+        val obj = el as? JsonObject
+            ?: throw IllegalArgumentException("xhttp extra 不是合法 JSON 对象")
+        mapXhttpExtraFields(target, obj, ctx)
+    }
+
+    private fun mapXhttpExtraFields(
+        target: MutableMap<String, JsonElement>,
+        obj: JsonObject,
+        ctx: ParseContext,
+        prefix: String = "extra",
+    ) {
+        val unknownKeys = mutableListOf<String>()
+        for ((k, v) in obj) {
+            when (k) {
+                "headers" -> {
+                    val headersObj = v as? JsonObject ?: continue
+                    val mapped = LinkedHashMap<String, JsonElement>()
+                    for ((hk, hv) in headersObj) {
+                        val str = jsonNonBlankString(hv) ?: continue
+                        mapped[hk] = JsonPrimitive(str)
+                    }
+                    if (mapped.isNotEmpty()) target["headers"] = JsonObject(mapped)
+                }
+
+                "noGRPCHeader", "no-grpc-header" ->
+                    jsonBool(v)?.let { target["no-grpc-header"] = JsonPrimitive(it) }
+
+                "noSSEHeader", "no-sse-header" ->
+                    jsonBool(v)?.let { target["no-sse-header"] = JsonPrimitive(it) }
+
+                "xPaddingBytes", "x-padding-bytes" ->
+                    jsonRangeOrScalar(v)?.let { target["x-padding-bytes"] = it }
+
+                "scMaxEachPostBytes", "sc-max-each-post-bytes" ->
+                    jsonRangeOrScalar(v)?.let { target["sc-max-each-post-bytes"] = it }
+
+                "scMinPostsIntervalMs", "sc-min-posts-interval-ms" ->
+                    jsonRangeOrScalar(v)?.let { target["sc-min-posts-interval-ms"] = it }
+
+                "scMaxBufferedPosts", "sc-max-buffered-posts" ->
+                    jsonInt(v)?.let { target["sc-max-buffered-posts"] = JsonPrimitive(it) }
+
+                "xmux", "reuse-settings" -> {
+                    val xmuxObj = v as? JsonObject ?: continue
+                    val reuse = mapXmux(xmuxObj)
+                    if (reuse.isNotEmpty()) target["reuse-settings"] = JsonObject(reuse)
+                }
+
+                "downloadSettings", "download-settings" -> {
+                    val dlObj = v as? JsonObject ?: continue
+                    val dl = mapDownloadSettings(dlObj, ctx, "$prefix.$k")
+                    if (dl.isNotEmpty()) target["download-settings"] = JsonObject(dl)
+                }
+
+                else -> unknownKeys.add("$prefix.$k")
+            }
+        }
+        if (unknownKeys.isNotEmpty()) {
+            ctx.unknown.add(
+                UnknownParamInfo(
+                    name = "",
+                    params = unknownKeys,
+                    upstream = emptyList(),
+                    mlkemOn = false,
+                ),
+            )
+        }
+    }
+
+    private fun mapXmux(obj: JsonObject): Map<String, JsonElement> {
+        val reuse = LinkedHashMap<String, JsonElement>()
+        for ((k, v) in obj) {
+            val outKey = when (k) {
+                "maxConcurrency", "max-concurrency" -> "max-concurrency"
+                "maxConnections", "max-connections" -> "max-connections"
+                "cMaxReuseTimes", "c-max-reuse-times" -> "c-max-reuse-times"
+                "hMaxRequestTimes", "h-max-request-times" -> "h-max-request-times"
+                "hMaxReusableSecs", "h-max-reusable-secs" -> "h-max-reusable-secs"
+                "hKeepAlivePeriod", "h-keep-alive-period" -> "h-keep-alive-period"
+                else -> continue
+            }
+            jsonRangeOrScalar(v)?.let { reuse[outKey] = it }
+        }
+        return reuse
+    }
+
+    private fun mapDownloadSettings(
+        obj: JsonObject,
+        ctx: ParseContext,
+        prefix: String,
+    ): Map<String, JsonElement> {
+        val dl = LinkedHashMap<String, JsonElement>()
+        for ((k, v) in obj) {
+            when (k) {
+                "address", "server" -> {
+                    val rawServer = jsonNonBlankString(v) ?: continue
+                    dl["server"] = JsonPrimitive(stripIpv6Brackets(rawServer))
+                }
+
+                "port" -> jsonInt(v)?.let { dl["port"] = JsonPrimitive(it) }
+
+                "security" -> {
+                    val sec = jsonNonBlankString(v)?.lowercase().orEmpty()
+                    if (sec == "tls" || sec == "reality") {
+                        dl["tls"] = JsonPrimitive(true)
+                    } else if (sec == "none") {
+                        dl["tls"] = JsonPrimitive(false)
+                    }
+                }
+
+                "tls" -> jsonBool(v)?.let { dl["tls"] = JsonPrimitive(it) }
+
+                "servername" -> jsonNonBlankString(v)?.let { dl["servername"] = JsonPrimitive(it) }
+
+                "client-fingerprint" -> jsonNonBlankString(v)?.let { dl["client-fingerprint"] = JsonPrimitive(it) }
+
+                "skip-cert-verify" -> jsonBool(v)?.let { dl["skip-cert-verify"] = JsonPrimitive(it) }
+
+                "alpn" -> mapAlpnElement(v)?.let { dl["alpn"] = it }
+
+                "ech-opts" -> (v as? JsonObject)?.let { dl["ech-opts"] = it }
+
+                "reality-opts" -> (v as? JsonObject)?.let { dl["reality-opts"] = it }
+
+                "path", "host", "mode" -> jsonNonBlankString(v)?.let { dl[k] = JsonPrimitive(it) }
+
+                "headers", "no-grpc-header", "no-sse-header", "x-padding-bytes",
+                "sc-max-each-post-bytes", "sc-min-posts-interval-ms",
+                "sc-max-buffered-posts", "reuse-settings",
+                -> mapXhttpExtraFields(dl, JsonObject(mapOf(k to v)), ctx, prefix)
+
+                "tlsSettings" -> {
+                    val ts = v as? JsonObject ?: continue
+                    jsonNonBlankString(ts["serverName"])?.let { dl["servername"] = JsonPrimitive(it) }
+                    mapAlpnElement(ts["alpn"])?.let { dl["alpn"] = it }
+                    jsonNonBlankString(ts["fingerprint"])?.let { dl["client-fingerprint"] = JsonPrimitive(it) }
+                    val insecure = ts["allowInsecure"] ?: ts["insecure"]
+                    jsonBool(insecure)?.let { dl["skip-cert-verify"] = JsonPrimitive(it) }
+                    val echEl = ts["echConfigList"] ?: ts["ech"]
+                    jsonNonBlankString(echEl)?.let { rawEch ->
+                        buildEchOpts(rawEch)?.let { dl["ech-opts"] = it }
+                    }
+                }
+
+                "realitySettings" -> {
+                    val rs = v as? JsonObject ?: continue
+                    jsonNonBlankString(rs["serverName"])?.let { dl["servername"] = JsonPrimitive(it) }
+                    jsonNonBlankString(rs["fingerprint"])?.let { dl["client-fingerprint"] = JsonPrimitive(it) }
+                    val ro = LinkedHashMap<String, JsonElement>()
+                    jsonNonBlankString(rs["publicKey"])?.let { ro["public-key"] = JsonPrimitive(it) }
+                    jsonNonBlankString(rs["shortId"])?.let { ro["short-id"] = JsonPrimitive(it) }
+                    val mlkemEl = rs["support-x25519mlkem768"] ?: rs["supportX25519mlkem768"]
+                    if (jsonBool(mlkemEl) == true) ro["support-x25519mlkem768"] = JsonPrimitive(true)
+                    if (ro.isNotEmpty()) dl["reality-opts"] = JsonObject(ro)
+                }
+
+                "xhttpSettings" -> {
+                    val xs = v as? JsonObject ?: continue
+                    jsonNonBlankString(xs["path"])?.let { dl["path"] = JsonPrimitive(it) }
+                    jsonNonBlankString(xs["host"])?.let { dl["host"] = JsonPrimitive(it) }
+                    jsonNonBlankString(xs["mode"])?.let { dl["mode"] = JsonPrimitive(it) }
+                    val nestedExtra = xs["extra"] as? JsonObject
+                    if (nestedExtra != null) {
+                        mapXhttpExtraFields(dl, nestedExtra, ctx, "$prefix.xhttpSettings.extra")
+                    }
+                    val remaining = xs.filterKeys { it !in setOf("path", "host", "mode", "extra") }
+                    if (remaining.isNotEmpty()) {
+                        mapXhttpExtraFields(dl, JsonObject(remaining), ctx, "$prefix.xhttpSettings")
+                    }
+                }
+            }
+        }
+        return dl
+    }
+
+    private fun mapAlpnElement(el: JsonElement?): JsonArray? = when (el) {
+        is JsonArray -> el.mapNotNull { jsonNonBlankString(it) }.takeIf { it.isNotEmpty() }
+            ?.let { list -> JsonArray(list.map { JsonPrimitive(it) }) }
+        is JsonPrimitive -> jsonNonBlankString(el)?.let { alpnList(it) }
+            ?.let { list -> JsonArray(list.map { JsonPrimitive(it) }) }
+        else -> null
     }
 
     private fun applyReality(
@@ -477,15 +769,29 @@ object Sub2ClashEngine {
             if (at < 0) throw IllegalArgumentException("ss 内容缺少 @（既不是 SIP002 也不是 legacy 格式）")
             userinfo = decoded.substring(0, at)
             val tail = decoded.substring(at + 1)
-            val ci = tail.lastIndexOf(':')
-            if (ci < 0) throw IllegalArgumentException("ss 内容缺少端口")
-            host = tail.substring(0, ci)
-            val parsedPort = parseInt(tail.substring(ci + 1))
-                ?: throw IllegalArgumentException("ss 端口非法")
-            port = parsedPort
-            if (query.isEmpty() && body.contains('?')) {
-                query = splitQuery(body.substring(body.indexOf('?'))).second
+            val tailQueryIdx = tail.indexOf('?')
+            val tailWithoutQuery = if (tailQueryIdx >= 0) tail.substring(0, tailQueryIdx) else tail
+            if (query.isEmpty()) {
+                if (tailQueryIdx >= 0) {
+                    query = splitQuery(tail.substring(tailQueryIdx)).second
+                } else if (body.contains('?')) {
+                    query = splitQuery(body.substring(body.indexOf('?'))).second
+                }
             }
+            val slash = tailWithoutQuery.indexOf('/')
+            val hostport = if (slash >= 0) tailWithoutQuery.substring(0, slash) else tailWithoutQuery
+            val (parsedHost, parsedPort) = splitHostPort(hostport)
+            if (parsedHost.isEmpty()) throw IllegalArgumentException("缺少服务器地址")
+            val hasPort = if (hostport.startsWith('[')) {
+                val close = hostport.indexOf(']')
+                close > 1 && hostport.substring(close + 1).startsWith(':')
+            } else {
+                hostport.lastIndexOf(':') > 0
+            }
+            if (!hasPort) throw IllegalArgumentException("ss 内容缺少端口")
+            if (parsedPort == null || parsedPort <= 0) throw IllegalArgumentException("ss 端口非法")
+            host = parsedHost
+            port = parsedPort
         }
 
         val sep = userinfo.indexOf(':')
@@ -517,7 +823,7 @@ object Sub2ClashEngine {
         if (uotVal == "1" || uotVal.equals("true", ignoreCase = true)) {
             map["udp-over-tcp"] = JsonPrimitive(true)
         }
-        applySsPlugin(map, query["plugin"], ctx)
+        applySsPlugin(map, query["plugin"])
         return JsonObject(map)
     }
 
@@ -530,16 +836,22 @@ object Sub2ClashEngine {
     private fun applySsPlugin(
         p: MutableMap<String, JsonElement>,
         plugin: String?,
-        ctx: ParseContext,
     ) {
         if (plugin.isNullOrBlank()) return
-        val parts = plugin.split(';')
-        val kind = parts[0].trim().lowercase()
+        val parts = splitUnescaped(plugin, ';')
+        val kind = unescapeSip002(parts[0]).trim().lowercase()
         val opts = LinkedHashMap<String, String>()
-        for (kv in parts.drop(1)) {
-            val i = kv.indexOf('=')
+        for (rawKv in parts.drop(1)) {
+            val kv = rawKv.trim()
+            if (kv.isEmpty()) continue
+            val i = indexOfUnescaped(kv, '=')
             if (i > 0) {
-                opts[kv.substring(0, i).trim().lowercase()] = kv.substring(i + 1).trim()
+                val key = unescapeSip002(kv.substring(0, i)).trim().lowercase()
+                val value = unescapeSip002(kv.substring(i + 1)).trim()
+                if (key.isNotEmpty()) opts[key] = value
+            } else if (i < 0) {
+                val flag = unescapeSip002(kv).trim().lowercase()
+                if (flag.isNotEmpty()) opts[flag] = "true"
             }
         }
         when (kind) {
@@ -553,25 +865,37 @@ object Sub2ClashEngine {
 
             "v2ray-plugin" -> {
                 val o = LinkedHashMap<String, JsonElement>()
-                o["mode"] = JsonPrimitive(opts["mode"] ?: "websocket")
+                o["mode"] = JsonPrimitive(opts["mode"]?.takeIf { it.isNotEmpty() } ?: "websocket")
                 o.putString("host", opts["host"])
                 o.putString("path", opts["path"])
-                opts["tls"]?.let { tlsRaw ->
-                    o["tls"] = JsonPrimitive(tlsRaw == "1" || tlsRaw.equals("true", ignoreCase = true))
+                if (opts.containsKey("tls")) {
+                    o["tls"] = JsonPrimitive(parseBool(opts["tls"]))
+                }
+                if (opts.containsKey("mux")) {
+                    o["mux"] = JsonPrimitive(parseBool(opts["mux"]))
+                }
+                if (opts.containsKey("skip-cert-verify") || opts.containsKey("allowinsecure") || opts.containsKey("insecure")) {
+                    val rawInsecure = opts["skip-cert-verify"] ?: opts["allowinsecure"] ?: opts["insecure"]
+                    o["skip-cert-verify"] = JsonPrimitive(parseBool(rawInsecure))
+                }
+                if (opts.containsKey("v2ray-http-upgrade")) {
+                    o["v2ray-http-upgrade"] = JsonPrimitive(parseBool(opts["v2ray-http-upgrade"]))
                 }
                 p["plugin"] = JsonPrimitive("v2ray-plugin")
                 p["plugin-opts"] = JsonObject(o)
             }
 
+            "shadow-tls" -> {
+                val o = LinkedHashMap<String, JsonElement>()
+                o.putString("host", opts["host"])
+                o.putString("password", opts["password"])
+                parseInt(opts["version"])?.let { o["version"] = JsonPrimitive(it) }
+                p["plugin"] = JsonPrimitive("shadow-tls")
+                p["plugin-opts"] = JsonObject(o)
+            }
+
             else -> {
-                ctx.unknown.add(
-                    UnknownParamInfo(
-                        name = "",
-                        params = listOf("plugin=$kind"),
-                        upstream = emptyList(),
-                        mlkemOn = false,
-                    ),
-                )
+                throw IllegalArgumentException("ss 插件 $kind 暂不支持（缺少插件配置将导致节点无法连接）")
             }
         }
     }
@@ -599,32 +923,150 @@ object Sub2ClashEngine {
     private fun splitAuthority(head: String): Authority {
         val at = head.lastIndexOf('@')
         val userinfo = if (at >= 0) head.substring(0, at) else ""
-        var hostport = if (at >= 0) head.substring(at + 1) else head
-        val slash = hostport.indexOf('/')
-        if (slash >= 0) hostport = hostport.substring(0, slash)
+        val hostport = if (at >= 0) head.substring(at + 1) else head
+        val (host, port) = splitHostPort(hostport)
+        return Authority(
+            userinfo = safeDecode(userinfo),
+            host = host,
+            port = port,
+        )
+    }
 
-        var host = hostport
-        var portRaw = ""
+    private fun splitHostPort(rawHostPort: String): Pair<String, Int?> {
+        val slash = rawHostPort.indexOf('/')
+        val hostport = if (slash >= 0) rawHostPort.substring(0, slash) else rawHostPort
+        val host: String
+        val portRaw: String
         if (hostport.startsWith('[')) {
             val end = hostport.indexOf(']')
-            if (end > 0) {
-                host = hostport.substring(0, end + 1)
+            if (end > 1) {
+                host = hostport.substring(1, end)
                 val tail = hostport.substring(end + 1)
-                if (tail.startsWith(':')) portRaw = tail.substring(1)
+                portRaw = if (tail.startsWith(':')) tail.substring(1) else ""
+            } else {
+                host = ""
+                portRaw = ""
             }
         } else {
             val ci = hostport.lastIndexOf(':')
             if (ci > 0) {
                 host = hostport.substring(0, ci)
                 portRaw = hostport.substring(ci + 1)
+            } else {
+                host = hostport
+                portRaw = ""
+            }
+        }
+        return safeDecode(host) to parseInt(portRaw.trim())
+    }
+
+    private fun stripIpv6Brackets(raw: String): String =
+        if (raw.startsWith('[') && raw.endsWith(']') && raw.length > 2) {
+            raw.substring(1, raw.length - 1)
+        } else {
+            raw
+        }
+
+    private fun splitUnescaped(s: String, delimiter: Char): List<String> {
+        val parts = mutableListOf<String>()
+        val buf = StringBuilder()
+        var escaped = false
+        for (ch in s) {
+            if (escaped) {
+                buf.append('\\').append(ch)
+                escaped = false
+            } else if (ch == '\\') {
+                escaped = true
+            } else if (ch == delimiter) {
+                parts.add(buf.toString())
+                buf.setLength(0)
+            } else {
+                buf.append(ch)
+            }
+        }
+        if (escaped) buf.append('\\')
+        parts.add(buf.toString())
+        return parts
+    }
+
+    private fun indexOfUnescaped(s: String, ch: Char): Int {
+        var escaped = false
+        for (i in s.indices) {
+            val c = s[i]
+            if (escaped) {
+                escaped = false
+            } else if (c == '\\') {
+                escaped = true
+            } else if (c == ch) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    private fun unescapeSip002(s: String): String {
+        val buf = StringBuilder(s.length)
+        var escaped = false
+        for (ch in s) {
+            if (escaped) {
+                buf.append(ch)
+                escaped = false
+            } else if (ch == '\\') {
+                escaped = true
+            } else {
+                buf.append(ch)
+            }
+        }
+        if (escaped) buf.append('\\')
+        return buf.toString()
+    }
+
+    private fun canonicalize(el: JsonElement): JsonElement = when (el) {
+        is JsonObject -> JsonObject(el.entries.sortedBy { it.key }.associate { it.key to canonicalize(it.value) })
+        is JsonArray -> JsonArray(el.map { canonicalize(it) })
+        else -> el
+    }
+
+    private fun jsonNonBlankString(el: JsonElement?): String? {
+        val p = el as? JsonPrimitive ?: return null
+        if (p is JsonNull) return null
+        return p.content.trim().takeIf { it.isNotEmpty() }
+    }
+
+    private fun jsonBool(el: JsonElement?): Boolean? {
+        val p = el as? JsonPrimitive ?: return null
+        if (p is JsonNull) return null
+        return p.booleanOrNull ?: when {
+            BOOL_TRUE_RE.matches(p.content.trim()) -> true
+            BOOL_FALSE_RE.matches(p.content.trim()) -> false
+            else -> null
+        }
+    }
+
+    private fun jsonInt(el: JsonElement?): Int? {
+        val p = el as? JsonPrimitive ?: return null
+        if (p is JsonNull) return null
+        return p.intOrNull ?: p.content.trim().toIntOrNull()
+    }
+
+    private fun jsonRangeOrScalar(el: JsonElement?): JsonElement? = when (el) {
+        is JsonPrimitive -> {
+            if (el is JsonNull) {
+                null
+            } else if (el.isString) {
+                el.content.trim().takeIf { it.isNotEmpty() }?.let { JsonPrimitive(it) }
+            } else {
+                el.longOrNull?.let { JsonPrimitive(it) }
             }
         }
 
-        return Authority(
-            userinfo = safeDecode(userinfo),
-            host = safeDecode(host),
-            port = parseInt(portRaw.trim()),
-        )
+        is JsonObject -> {
+            val from = jsonNonBlankString(el["from"])
+            val to = jsonNonBlankString(el["to"])
+            if (from != null && to != null) JsonPrimitive("$from-$to") else null
+        }
+
+        else -> null
     }
 
     private fun requireServer(authority: Authority, fallbackPort: Int): Pair<String, Int> {
