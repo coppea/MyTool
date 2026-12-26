@@ -1,6 +1,7 @@
 package cn.coppea.mytool.feature.mail
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -525,19 +527,19 @@ fun MailScreen(
                             footer = "QQ 邮箱选「网络照片」，163 选「网址 URL」，其他客户端用源代码粘贴 HTML。",
                             colors = sheetListColors,
                         ) {
-                            MochiListRow(
+                            PixelCopyRow(
                                 title = "复制像素链接",
-                                subtitle = result.url,
-                                trailing = { MochiLucideIcon("copy", size = 18.dp, tint = cs.primary) },
+                                preview = result.url,
+                                iconName = "copy",
                                 onClick = {
                                     clipboardHelper.copy("mail_pixel_url", result.url)
                                     toast.show("已复制像素链接")
                                 },
                             )
-                            MochiListRow(
+                            PixelCopyRow(
                                 title = "复制 HTML 代码",
-                                subtitle = result.html,
-                                trailing = { MochiLucideIcon("code", size = 18.dp, tint = cs.primary) },
+                                preview = result.html,
+                                iconName = "code",
                                 onClick = {
                                     clipboardHelper.copy("mail_pixel_html", result.html)
                                     toast.show("已复制 HTML 代码")
@@ -786,28 +788,67 @@ private fun MailPixelSection(
     toast: MochiToastState,
 ) {
     if (pixelUrl.isBlank()) return
-    val cs = MochiTheme.colorScheme
     MochiListSection(header = "像素代码", colors = colors) {
-        MochiListRow(
+        PixelCopyRow(
             title = "复制像素链接",
-            subtitle = pixelUrl,
-            trailing = { MochiLucideIcon("copy", size = 18.dp, tint = cs.primary) },
+            preview = pixelUrl,
+            iconName = "copy",
             onClick = {
                 clipboardHelper.copy("mail_pixel_url", pixelUrl)
                 toast.show("已复制像素链接")
             },
         )
         if (pixelHtml.isNotBlank()) {
-            MochiListRow(
+            PixelCopyRow(
                 title = "复制 HTML 代码",
-                subtitle = pixelHtml,
-                trailing = { MochiLucideIcon("code", size = 18.dp, tint = cs.primary) },
+                preview = pixelHtml,
+                iconName = "code",
                 onClick = {
                     clipboardHelper.copy("mail_pixel_html", pixelHtml)
                     toast.show("已复制 HTML 代码")
                 },
             )
         }
+    }
+}
+
+@Composable
+private fun PixelCopyRow(
+    title: String,
+    preview: String,
+    iconName: String,
+    onClick: () -> Unit,
+) {
+    val cs = MochiTheme.colorScheme
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = MochiListDefaults.RowMinHeight)
+            .clickable(onClick = onClick)
+            .padding(horizontal = MochiListDefaults.RowPadding, vertical = 12.dp),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(MochiListDefaults.SupportingTextGap),
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(
+                text = title,
+                style = MochiTheme.textStyles.body,
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = preview.replace(' ', '\u00A0'),
+                style = MochiTheme.textStyles.footnote,
+                color = cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        MochiLucideIcon(iconName, size = 18.dp, tint = cs.primary)
     }
 }
 
