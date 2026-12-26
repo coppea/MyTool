@@ -131,15 +131,15 @@ class SurlConfigTest {
         val store = SurlStore(secrets, api)
         assertTrue(store.saveConfig("https://example.com", "secret-token").isSuccess)
 
-        val first = store.create("https://example.com/1", "s1", "第一条").getOrThrow()
-        val second = store.create("https://example.com/2", "s2", "第二条").getOrThrow()
+        val first = store.create("https://target.example/1", "s1", "第一条").getOrThrow()
+        val second = store.create("https://target.example/2", "s2", "第二条").getOrThrow()
         // Prepend order: [s2, s1]
         assertEquals(listOf("s2", "s1"), store.state.value.items.map { it.slug })
 
         // Update second item in list (s1), keeping order and createdAt unchanged
-        val updated = store.update("s1", "  https://example.com/1-new  ", "  新备注  ").getOrThrow()
+        val updated = store.update("s1", "  https://target.example/1-new  ", "  新备注  ").getOrThrow()
         assertEquals("s1", updated.slug)
-        assertEquals("https://example.com/1-new", updated.url)
+        assertEquals("https://target.example/1-new", updated.url)
         assertEquals("新备注", updated.note)
         assertEquals(first.createdAt, updated.createdAt)
         assertEquals(listOf("s2", "s1"), store.state.value.items.map { it.slug })
@@ -148,17 +148,17 @@ class SurlConfigTest {
         assertFalse(store.state.value.updating)
 
         // Clearing note works
-        val cleared = store.update("s1", "https://example.com/1-new", "   ").getOrThrow()
+        val cleared = store.update("s1", "https://target.example/1-new", "   ").getOrThrow()
         assertEquals("", cleared.note)
 
         // Invalid URL is rejected locally
-        val badUrl = store.update("s1", "ftp://example.com", "x")
+        val badUrl = store.update("s1", "ftp://target.example", "x")
         assertTrue(badUrl.isFailure)
         assertTrue(badUrl.exceptionOrNull()!!.message!!.contains("http://"))
 
         // 404 removes stale item from local state
         api.items.removeAll { it.slug == "s2" }
-        val missing = store.update("s2", "https://example.com/2-new", "x")
+        val missing = store.update("s2", "https://target.example/2-new", "x")
         assertTrue(missing.isFailure)
         assertTrue(missing.exceptionOrNull()!!.message!!.contains("不存在或已被删除"))
         assertEquals(listOf("s1"), store.state.value.items.map { it.slug })
@@ -166,7 +166,7 @@ class SurlConfigTest {
 
         // 405 shows friendly backend upgrade message and preserves list
         api.supportUpdate = false
-        val unsupported = store.update("s1", "https://example.com/1-v2", "x")
+        val unsupported = store.update("s1", "https://target.example/1-v2", "x")
         assertTrue(unsupported.isFailure)
         assertTrue(unsupported.exceptionOrNull()!!.message!!.contains("暂不支持编辑"))
         assertEquals(listOf("s1"), store.state.value.items.map { it.slug })
