@@ -31,8 +31,9 @@ env:
   MIHOMO_SHA256: fd5dffb1d8b3a9428fc63b42dc31c7620165cb46a76e0fe313eb1d41ef4d0f69
 
 jobs:
-  test:
-    name: Release 单测
+  pr-test:
+    name: PR Release 单测
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -50,7 +51,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
         with:
           gradle-version: '9.3.0'
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          cache-read-only: true
 
       - name: 下载并校验固定版本 mihomo 用于内核校验
         run: |
@@ -62,21 +63,14 @@ jobs:
           rm -f /tmp/mihomo.gz
           chmod +x /tmp/mihomo
           /tmp/mihomo -v
-          echo "MIHOMO_BIN=/tmp/mihomo" >> "$GITHUB_ENV"
 
-      - name: 运行 Release 单测
+      - name: 运行 Release 单测与 Lint
         env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            gradle testReleaseUnitTest lintRelease
-          else
-            gradle --no-configuration-cache testReleaseUnitTest
-          fi
+          MIHOMO_BIN: /tmp/mihomo
+        run: gradle testReleaseUnitTest lintRelease
 
   build:
-    name: 打包与发布签名 APK
-    needs: test
+    name: 单测、打包与发布签名 APK
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -121,6 +115,38 @@ jobs:
           echo "tag=V$MAJOR.$MINOR" >> "$GITHUB_OUTPUT"
           echo "version_name=$MAJOR.$MINOR" >> "$GITHUB_OUTPUT"
           grep -E '^(tag|version_name)=' "$GITHUB_OUTPUT"
+
+      - name: 下载并校验固定版本 mihomo 用于内核校验
+        if: steps.guard.outputs.has == 'true'
+        run: |
+          set -euo pipefail
+          URL="https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/${MIHOMO_ASSET}"
+          curl -fsSL "$URL" -o /tmp/mihomo.gz
+          printf '%s  %s\n' "$MIHOMO_SHA256" /tmp/mihomo.gz | sha256sum -c -
+          gunzip -c /tmp/mihomo.gz > /tmp/mihomo
+          rm -f /tmp/mihomo.gz
+          chmod +x /tmp/mihomo
+          /tmp/mihomo -v
+
+      - name: 运行 Release 单测
+        if: steps.guard.outputs.has == 'true'
+        env:
+          MIHOMO_BIN: /tmp/mihomo
+          MYTOOL_VERSION_CODE: ${{ github.run_number }}
+          MYTOOL_VERSION_NAME: ${{ steps.ver.outputs.version_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MINIFY: ${{ inputs.minify }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_MINIFY" = "false" ]; then
+            MINIFY_FLAG="false"
+          else
+            MINIFY_FLAG="true"
+          fi
+          gradle --no-configuration-cache testReleaseUnitTest -PreleaseMinify="$MINIFY_FLAG"
+
+      - name: 清理临时 mihomo
+        if: always()
+        run: rm -f /tmp/mihomo /tmp/mihomo.gz
 
       - name: 还原签名 Keystore
         if: steps.guard.outputs.has == 'true'
