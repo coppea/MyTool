@@ -172,6 +172,7 @@ fun MyToolsApp(container: AppContainer) {
                         )
                         FeatureId.SURL -> SurlScreen(
                             store = container.surlStore,
+                            imageLoader = container.imageLoader,
                             clipboardHelper = container.clipboardHelper,
                             toast = toast,
                             backTitle = backTitle,

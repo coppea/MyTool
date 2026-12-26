@@ -6,8 +6,11 @@ import cn.coppea.mytool.core.security.SecretCrypto
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.ZoneId
 import java.util.Base64
 
 class SurlConfigTest {
@@ -36,6 +39,8 @@ class SurlConfigTest {
     private class FakeSurlApi : SurlApi {
         val items = mutableListOf<SurlLink>()
         var supportUpdate = true
+        var nextCursorToReturn: String? = null
+        var failOnLoadMore = false
 
         override suspend fun createShort(config: SurlConfig, url: String, slug: String, note: String): SurlLink {
             if (slug == "taken") {
@@ -46,8 +51,12 @@ class SurlConfigTest {
             return link
         }
 
-        override suspend fun listShort(config: SurlConfig, limit: Int, cursor: String?): SurlListResponse =
-            SurlListResponse(items = items.toList(), nextCursor = null)
+        override suspend fun listShort(config: SurlConfig, limit: Int, cursor: String?): SurlListResponse {
+            if (cursor != null && failOnLoadMore) {
+                throw SurlApiException("network error", status = 500)
+            }
+            return SurlListResponse(items = items.toList(), nextCursor = if (cursor == null) nextCursorToReturn else null)
+        }
 
         override suspend fun updateShort(config: SurlConfig, slug: String, url: String, note: String): SurlLink {
             if (!supportUpdate) {
@@ -207,5 +216,85 @@ class SurlConfigTest {
         assertEquals("itdog.cn/ping", SurlVisuals.compactUrl("https://www.itdog.cn/ping/"))
         assertEquals("youtube.com/watch?v=123", SurlVisuals.compactUrl("https://www.youtube.com/watch?v=123"))
         assertEquals("example.com/a/b", SurlVisuals.compactUrl("http://example.com/a/b"))
+    }
+
+    @Test
+    fun visualsDeduplicateSubtitleBuildFaviconCandidatesAndFormatCreatedAt() {
+        val withNote = SurlLink(slug = "s1", url = "https://www.github.com/feice11/mochi-compose/", note = "Mochi")
+        val noNote = SurlLink(slug = "s2", url = "https://developer.android.com/jetpack/compose?hl=zh-cn", note = "")
+        val blankNote = SurlLink(slug = "s3", url = "https://example.com/", note = "   ")
+        val badUrl = SurlLink(slug = "s4", url = "invalid", note = "")
+
+        assertEquals("github.com/feice11/mochi-compose", SurlVisuals.displaySubtitle(withNote))
+        assertEquals("/jetpack/compose?hl=zh-cn", SurlVisuals.displaySubtitle(noNote))
+        assertEquals("", SurlVisuals.displaySubtitle(blankNote))
+        assertEquals("invalid", SurlVisuals.displaySubtitle(badUrl))
+
+        assertEquals(
+            listOf("https://github.com/favicon.ico", "https://github.com/apple-touch-icon.png"),
+            SurlVisuals.faviconCandidates("https://github.com/coppea/MyTool"),
+        )
+        assertEquals(
+            listOf("https://www.bilibili.com/favicon.ico", "https://www.bilibili.com/apple-touch-icon.png"),
+            SurlVisuals.faviconCandidates("https://www.bilibili.com/video/BV1xx411c7mD"),
+        )
+        assertEquals(
+            listOf("http://example.com:8080/favicon.ico", "http://example.com:8080/apple-touch-icon.png"),
+            SurlVisuals.faviconCandidates("http://example.com:8080/path"),
+        )
+        assertTrue(SurlVisuals.faviconCandidates("ftp://example.com/file").isEmpty())
+        assertTrue(SurlVisuals.faviconCandidates("not a url").isEmpty())
+
+        assertEquals("—", SurlVisuals.formatCreatedAt(0L, ZoneId.of("UTC")))
+        assertEquals("2025-12-25 06:40", SurlVisuals.formatCreatedAt(1766644800000L, ZoneId.of("UTC")))
+    }
+
+    @Test
+    fun qrCodeEncodesDeterministicallyWithValidFinderPattern() {
+        assertNull(SurlQrCode.encode("   "))
+
+        val first = SurlQrCode.encode("https://example.com/mochi")
+        val second = SurlQrCode.encode("https://example.com/mochi")
+        assertNotNull(first)
+        assertNotNull(second)
+        val matrix = first!!
+        assertTrue(matrix.size >= 21)
+        assertEquals(matrix.size, second!!.size)
+
+        // Margin is 1 module, so top-left 7x7 finder starts at (1, 1)
+        for (i in 0..6) {
+            assertTrue(matrix[1 + i, 1])
+            assertTrue(matrix[1 + i, 7])
+            assertTrue(matrix[1, 1 + i])
+            assertTrue(matrix[7, 1 + i])
+        }
+        assertTrue(matrix[4, 4])
+
+        // Deterministic output
+        for (y in 0 until matrix.size) {
+            for (x in 0 until matrix.size) {
+                assertEquals(matrix[x, y], second[x, y])
+            }
+        }
+    }
+
+    @Test
+    fun storeLoadMoreReturnsFailureAndResetsLoadingMore() = runTest {
+        val secrets = EncryptingSecretStore(TestCrypto(), MemoryBackend())
+        val api = FakeSurlApi()
+        api.items.add(SurlLink(slug = "s1", url = "https://example.com/1", note = "One"))
+        api.nextCursorToReturn = "cursor-1"
+        api.failOnLoadMore = true
+
+        val store = SurlStore(secrets, api)
+        assertTrue(store.saveConfig("https://example.com", "secret-token").isSuccess)
+        store.refresh()
+        assertEquals("cursor-1", store.state.value.nextCursor)
+
+        val result = store.loadMore()
+        assertTrue(result.isFailure)
+        assertFalse(store.state.value.loadingMore)
+        assertEquals("cursor-1", store.state.value.nextCursor)
+        assertEquals(listOf("s1"), store.state.value.items.map { it.slug })
     }
 }
