@@ -43,6 +43,7 @@ data class BiliTask(
     val bv: String,
     val p: Int = 1,
     val title: String = "",
+    val uploader: String = "",
     val at: Long = 0L,
     val state: String = BiliTaskState.PENDING,
     val stage: String = "",
@@ -207,6 +208,17 @@ object BiliRefs {
         }
     }
 
+    fun taskSubtitle(task: BiliTask, nowMs: Long = System.currentTimeMillis()): String {
+        val parts = ArrayList<String>(4)
+        val uploader = task.uploader.trim()
+        if (uploader.isNotEmpty()) parts.add(uploader)
+        if (task.p > 1) parts.add("P${task.p}")
+        if (task.duration > 0) parts.add(formatDuration(task.duration))
+        val rel = formatRelativeTime(task.at, nowMs)
+        if (rel.isNotEmpty()) parts.add(rel)
+        return parts.joinToString("\u00a0· ")
+    }
+
     fun shortStage(stage: String): String {
         val cleaned = stage.split(" · ").first().replace(Regex("\\s+"), " ").trim()
         if (cleaned.isEmpty()) return ""
@@ -279,6 +291,7 @@ object BiliRefs {
 sealed interface BiliInlineSpan {
     data class Plain(val text: String) : BiliInlineSpan
     data class Bold(val text: String) : BiliInlineSpan
+    data class Code(val text: String) : BiliInlineSpan
     data class Timestamp(val label: String, val seconds: Int) : BiliInlineSpan
 }
 
@@ -290,6 +303,8 @@ sealed interface BiliMdBlock {
     ) : BiliMdBlock
 
     data class BulletItem(val spans: List<BiliInlineSpan>) : BiliMdBlock
+    data class Blockquote(val spans: List<BiliInlineSpan>) : BiliMdBlock
+    data object Divider : BiliMdBlock
     data class Paragraph(val spans: List<BiliInlineSpan>) : BiliMdBlock
 }
 
@@ -297,9 +312,11 @@ object BiliMarkdown {
     private val SECTION_H1_RE = Regex("^(概览|内容概览|主要内容|关键判断|核心结论|细节|小结)")
     private val H1_LINE_RE = Regex("^#\\s+(.*)$")
     private val HEADING_RE = Regex("^(#{1,4})\\s+(.*)$")
+    private val DIVIDER_RE = Regex("^(?:---+|\\*\\*\\*+|___+)$")
+    private val BLOCKQUOTE_RE = Regex("^>\\s*(.*)$")
     private val LIST_ITEM_RE = Regex("^(?:[-*]|\\d+[.、])\\s+(.*)$")
     private val TRAILING_TS_RE = Regex("^(.*?)\\s*\\[(\\d{1,2}:\\d{2}(?::\\d{2})?)\\]\\s*$")
-    private val INLINE_TOKEN_RE = Regex("\\*\\*(.+?)\\*\\*|\\[(\\d{1,2}:\\d{2}(?::\\d{2})?)\\]")
+    private val INLINE_TOKEN_RE = Regex("\\*\\*(.+?)\\*\\*|`([^`]+)`|\\[(\\d{1,2}:\\d{2}(?::\\d{2})?)\\]")
 
     fun stripTitleEcho(markdown: String, title: String): Pair<String, Int> {
         val cleanTitle = title.trim()
@@ -342,6 +359,18 @@ object BiliMarkdown {
                 }
                 continue
             }
+            if (DIVIDER_RE.matches(line)) {
+                blocks.add(BiliMdBlock.Divider)
+                continue
+            }
+            val quoteMatch = BLOCKQUOTE_RE.matchEntire(line)
+            if (quoteMatch != null) {
+                val quoteBody = quoteMatch.groupValues[1].trim()
+                if (quoteBody.isNotEmpty()) {
+                    blocks.add(BiliMdBlock.Blockquote(parseInline(quoteBody)))
+                }
+                continue
+            }
             val listMatch = LIST_ITEM_RE.matchEntire(line)
             if (listMatch != null) {
                 blocks.add(BiliMdBlock.BulletItem(parseInline(listMatch.groupValues[1].trim())))
@@ -360,9 +389,11 @@ object BiliMarkdown {
                 out.add(BiliInlineSpan.Plain(text.substring(cursor, match.range.first)))
             }
             val boldText = match.groups[1]?.value
-            val tsText = match.groups[2]?.value
+            val codeText = match.groups[2]?.value
+            val tsText = match.groups[3]?.value
             when {
                 boldText != null -> out.add(BiliInlineSpan.Bold(boldText))
+                codeText != null -> out.add(BiliInlineSpan.Code(codeText))
                 tsText != null -> out.add(
                     BiliInlineSpan.Timestamp(tsText, BiliRefs.parseTimestampSec(tsText)),
                 )

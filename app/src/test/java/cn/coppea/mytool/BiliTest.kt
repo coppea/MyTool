@@ -80,6 +80,30 @@ class BiliTest {
     }
 
     @Test
+    fun taskSubtitleJoinsAvailableMetadataInOrder() {
+        val now = 1_000_000L
+        val full = BiliTask(
+            bv = "BV1TestDemo1",
+            p = 2,
+            uploader = " 影视飓风 ",
+            duration = 125,
+            at = now - 5 * 60_000L,
+        )
+        assertEquals("影视飓风\u00a0· P2\u00a0· 2:05\u00a0· 5 分钟前", BiliRefs.taskSubtitle(full, now))
+
+        val noUploader = BiliTask(
+            bv = "BV1TestDemo1",
+            p = 1,
+            duration = 60,
+            at = now - 30_000L,
+        )
+        assertEquals("1:00\u00a0· 刚刚", BiliRefs.taskSubtitle(noUploader, now))
+
+        val bare = BiliTask(bv = "BV1TestDemo1", p = 1, duration = 0, at = 0L)
+        assertEquals("", BiliRefs.taskSubtitle(bare, now))
+    }
+
+    @Test
     fun shortStageAndTupleErrorWork() {
         assertEquals("转写 2/4", BiliRefs.shortStage("转写第 2 / 4 片"))
         assertEquals("生成总结", BiliRefs.shortStage("生成总结 · openai/gpt"))
@@ -170,6 +194,43 @@ class BiliTest {
         assertEquals(BiliInlineSpan.Timestamp("1:02:03", 3723), p.spans[1])
     }
 
+    @Test
+    fun markdownParsesBlockquoteInlineCodeAndDividers() {
+        val md = """
+            > **核心观点**：使用 `ffmpeg` 处理 [01:30]
+            >
+            - 调用 `yt-dlp` 下载音频
+            ---
+            ***
+            ___
+            正文里的 `code` 片段
+        """.trimIndent()
+        val blocks = BiliMarkdown.parse(md, "标题")
+        assertEquals(6, blocks.size)
+
+        val quote = blocks[0] as BiliMdBlock.Blockquote
+        assertEquals(
+            listOf(
+                BiliInlineSpan.Bold("核心观点"),
+                BiliInlineSpan.Plain("：使用 "),
+                BiliInlineSpan.Code("ffmpeg"),
+                BiliInlineSpan.Plain(" 处理 "),
+                BiliInlineSpan.Timestamp("01:30", 90),
+            ),
+            quote.spans,
+        )
+
+        val bullet = blocks[1] as BiliMdBlock.BulletItem
+        assertEquals(BiliInlineSpan.Code("yt-dlp"), bullet.spans[1])
+
+        assertTrue(blocks[2] is BiliMdBlock.Divider)
+        assertTrue(blocks[3] is BiliMdBlock.Divider)
+        assertTrue(blocks[4] is BiliMdBlock.Divider)
+
+        val paragraph = blocks[5] as BiliMdBlock.Paragraph
+        assertEquals(BiliInlineSpan.Code("code"), paragraph.spans[1])
+    }
+
     // ---------- BiliStore ----------
 
     @Test
@@ -252,6 +313,8 @@ class BiliTest {
             bv = "BV1TestDemo1",
             p = 1,
             title = "缓存视频",
+            uploader = "测试 UP 主",
+            duration = 320,
             summary = "## 概览\n正文",
             cached = true,
             imaOk = true,
@@ -267,12 +330,68 @@ class BiliTest {
         )
         val fb = store.submitFromText("BV1TestDemo1")
         assertEquals("BV1TestDemo1" to 1, fb.openDetail)
+        assertEquals("测试 UP 主", store.state.value.tasks.first().uploader)
+        assertEquals(320, store.state.value.tasks.first().duration)
 
         // Re-opening hits local cache with 0 stream calls
         store.openTask("BV1TestDemo1", 1, this)
         assertNotNull(store.state.value.detailResult)
         assertEquals("缓存视频", store.state.value.detailResult?.title)
         assertEquals(0, api.streamCalls)
+    }
+
+    @Test
+    fun storeHydratesUploaderAndDurationFromCacheOnInitAndOpenWithoutReordering() = runTest {
+        val secretStore = EncryptingSecretStore(FakeCrypto(), FakeBackend())
+        val storage = FakeLocalStorage()
+        storage.saveTasks(
+            listOf(
+                BiliTask(bv = "BV1FirstItem", p = 1, title = "第一条", at = 2000L, state = BiliTaskState.SUMMARY_READY),
+                BiliTask(bv = "BV1OlderItem", p = 1, title = "第二条", at = 1000L, state = BiliTaskState.SUMMARY_READY),
+            ),
+        )
+        storage.saveResult(
+            BiliSummaryResult(
+                bv = "BV1OlderItem",
+                p = 1,
+                title = "第二条",
+                uploader = "老 UP 主",
+                duration = 600,
+                summary = "正文",
+            ),
+        )
+
+        val store = BiliStore(secretStore, FakeBiliApi(), storage, nowMs = { 5000L }, backgroundScope = backgroundScope)
+        val afterInit = store.state.value.tasks
+        assertEquals(listOf("BV1FirstItem", "BV1OlderItem"), afterInit.map { it.bv })
+        assertEquals("老 UP 主", afterInit[1].uploader)
+        assertEquals(600, afterInit[1].duration)
+
+        // Verify openTask hydrates in place without reordering when cache appears after init
+        val storage2 = FakeLocalStorage()
+        storage2.saveTasks(
+            listOf(
+                BiliTask(bv = "BV1TopItem11", p = 1, title = "置顶", at = 3000L, state = BiliTaskState.SUMMARY_READY),
+                BiliTask(bv = "BV1SecondItm", p = 1, title = "次条", at = 2000L, state = BiliTaskState.SUMMARY_READY),
+            ),
+        )
+        val store2 = BiliStore(secretStore, FakeBiliApi(), storage2, nowMs = { 5000L }, backgroundScope = backgroundScope)
+        storage2.saveResult(
+            BiliSummaryResult(
+                bv = "BV1SecondItm",
+                p = 1,
+                title = "次条",
+                uploader = "补全 UP 主",
+                duration = 240,
+                summary = "正文",
+            ),
+        )
+        store2.openTask("BV1SecondItm", 1, this)
+        val afterOpen = store2.state.value.tasks
+        assertEquals(listOf("BV1TopItem11", "BV1SecondItm"), afterOpen.map { it.bv })
+        assertEquals("补全 UP 主", afterOpen[1].uploader)
+        assertEquals(240, afterOpen[1].duration)
+        assertEquals("补全 UP 主", storage2.loadTasks()[1].uploader)
     }
 
     @Test

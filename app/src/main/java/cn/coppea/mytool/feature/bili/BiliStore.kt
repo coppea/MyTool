@@ -129,7 +129,7 @@ class BiliStore(
     private val backgroundScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) {
     private val scoped = secretStore.scoped(FeatureId.BILI.key)
-    private val _state = MutableStateFlow(BiliUiState(tasks = storage.loadTasks()))
+    private val _state = MutableStateFlow(BiliUiState(tasks = hydrateTasksFromCache(storage.loadTasks())))
     val state: StateFlow<BiliUiState> = _state.asStateFlow()
 
     private val shortCache = LinkedHashMap<String, Deferred<Result<BiliRef>>>()
@@ -321,6 +321,7 @@ class BiliStore(
                     bv = result.bv,
                     p = result.p,
                     title = result.title,
+                    uploader = result.uploader,
                     at = nowMs(),
                     state = BiliTaskState.SUMMARY_READY,
                     imaOk = result.imaOk,
@@ -435,6 +436,7 @@ class BiliStore(
         }
         val cached = storage.loadResult(bv, p)
         if (cached != null) {
+            hydrateTaskInPlace(targetKey, cached)
             _state.update { it.copy(detailResult = cached) }
             return
         }
@@ -491,6 +493,7 @@ class BiliStore(
                         bv = result.bv,
                         p = result.p,
                         title = result.title,
+                        uploader = result.uploader,
                         at = _state.value.tasks.firstOrNull { it.key == BiliRefs.taskKey(bv, p) }?.at ?: nowMs(),
                         state = BiliTaskState.SUMMARY_READY,
                         imaOk = result.imaOk,
@@ -545,11 +548,51 @@ class BiliStore(
         }
     }
 
+    private fun hydrateTasksFromCache(rawTasks: List<BiliTask>): List<BiliTask> {
+        var changed = false
+        val hydrated = rawTasks.map { task ->
+            if (task.uploader.isNotBlank() && task.duration > 0) return@map task
+            val cached = storage.loadResult(task.bv, task.p) ?: return@map task
+            val nextUploader = task.uploader.ifBlank { cached.uploader }
+            val nextDuration = if (task.duration > 0) task.duration else cached.duration
+            if (nextUploader == task.uploader && nextDuration == task.duration) {
+                task
+            } else {
+                changed = true
+                task.copy(uploader = nextUploader, duration = nextDuration)
+            }
+        }
+        if (changed) {
+            storage.saveTasks(hydrated)
+        }
+        return hydrated
+    }
+
+    private fun hydrateTaskInPlace(targetKey: String, cached: BiliSummaryResult) {
+        var changed = false
+        val nextTasks = _state.value.tasks.map { task ->
+            if (task.key != targetKey) return@map task
+            val nextUploader = task.uploader.ifBlank { cached.uploader }
+            val nextDuration = if (task.duration > 0) task.duration else cached.duration
+            if (nextUploader == task.uploader && nextDuration == task.duration) {
+                task
+            } else {
+                changed = true
+                task.copy(uploader = nextUploader, duration = nextDuration)
+            }
+        }
+        if (changed) {
+            storage.saveTasks(nextTasks)
+            _state.update { it.copy(tasks = nextTasks) }
+        }
+    }
+
     private fun upsertTask(incoming: BiliTask) {
         val existingList = _state.value.tasks
         val old = existingList.firstOrNull { it.key == incoming.key }
         val merged = incoming.copy(
             title = incoming.title.ifBlank { old?.title.orEmpty() },
+            uploader = incoming.uploader.ifBlank { old?.uploader.orEmpty() },
             imaOk = incoming.imaOk ?: old?.imaOk,
             duration = if (incoming.duration > 0) incoming.duration else (old?.duration ?: 0),
         )

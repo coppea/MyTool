@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,23 +27,18 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import cn.coppea.mytool.core.ui.ClipboardHelper
 import cn.coppea.mytool.core.ui.MochiPalette
-import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
-import ui.feice.mochi.basic.MochiDialog
-import ui.feice.mochi.basic.MochiDialogAction
-import ui.feice.mochi.basic.MochiDialogActionRole
+import ui.feice.mochi.basic.MochiChip
 import ui.feice.mochi.basic.MochiEmptyState
-import ui.feice.mochi.basic.MochiSwitch
+import ui.feice.mochi.basic.MochiSearchBar
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.list.MochiListButton
 import ui.feice.mochi.list.MochiListRow
-import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.list.MochiListStatusChip
 import ui.feice.mochi.list.MochiSwipeAction
 import ui.feice.mochi.list.MochiSwipeRow
@@ -64,7 +60,21 @@ fun BiliScreen(
     val state by store.state.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var confirmClearTasks by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+
+    val filteredTasks = remember(state.tasks, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) {
+            state.tasks
+        } else {
+            state.tasks.filter { task ->
+                task.title.lowercase().contains(q) ||
+                    task.uploader.lowercase().contains(q) ||
+                    task.bv.lowercase().contains(q) ||
+                    BiliRefs.labelOf(task.bv, task.p).lowercase().contains(q)
+            }
+        }
+    }
 
     LaunchedEffect(state.config.normalizedBase, state.config.apiToken) {
         if (state.config.isReady && state.tasks.isNotEmpty()) {
@@ -116,6 +126,17 @@ fun BiliScreen(
             ) {
                 MochiLucideIcon("settings")
             }
+        },
+        searchBar = if (state.config.isReady && (state.tasks.size >= 6 || query.isNotEmpty())) {
+            {
+                MochiSearchBar(
+                    query = query,
+                    onQueryChange = { query = it },
+                    placeholder = "搜索标题、UP 主或 BV 号",
+                )
+            }
+        } else {
+            null
         },
         onRefresh = if (state.config.isReady && state.tasks.isNotEmpty()) {
             { performRefresh() }
@@ -186,29 +207,38 @@ fun BiliScreen(
                     }
                 }
 
+                if (state.config.hasSessdata) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        MochiChip(
+                            label = "不用 AI 字幕",
+                            selected = state.skipAiSubtitle,
+                            showCheck = true,
+                            enabled = !state.submitting,
+                            onClick = { store.setSkipAiSubtitle(!state.skipAiSubtitle) },
+                        )
+                        Text(
+                            text = if (state.skipAiSubtitle) {
+                                "跳过字幕走语音识别 · 提交后自动关闭"
+                            } else {
+                                "默认优先读 B 站字幕"
+                            },
+                            style = MochiTheme.textStyles.footnote,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
                 if (!state.submitError.isNullOrBlank()) {
                     Text(
                         text = state.submitError.orEmpty(),
                         style = MochiTheme.textStyles.footnote,
                         color = cs.error,
-                    )
-                }
-            }
-        }
-
-        if (state.config.hasSessdata) {
-            item(key = "options") {
-                MochiListSection {
-                    MochiListRow(
-                        title = "不用 AI 字幕",
-                        subtitle = "跳过 B 站字幕直接语音识别，提交后自动关闭",
-                        trailing = {
-                            MochiSwitch(
-                                checked = state.skipAiSubtitle,
-                                onCheckedChange = { store.setSkipAiSubtitle(it) },
-                                enabled = !state.submitting,
-                            )
-                        },
                     )
                 }
             }
@@ -226,82 +256,56 @@ fun BiliScreen(
         } else {
             mochiListSection(
                 key = "tasks",
-                header = "任务",
-                footer = "下拉刷新状态，左滑可移除本机记录。",
+                header = "任务（${filteredTasks.size}）",
+                footer = if (filteredTasks.isNotEmpty()) "下拉刷新状态，左滑可移除本机记录。" else null,
             ) {
-                rows(state.tasks, key = { it.key }) { task ->
-                    val red = MochiPalette.Red.resolve(cs.isDark)
-                    val tone = when (task.state) {
-                        BiliTaskState.SUMMARY_READY -> when (task.imaOk) {
-                            false -> red
-                            else -> MochiPalette.Green.resolve(cs.isDark)
-                        }
-                        BiliTaskState.RUNNING -> MochiPalette.Blue.resolve(cs.isDark)
-                        BiliTaskState.FAILED -> red
-                        BiliTaskState.PENDING -> MochiPalette.Amber.resolve(cs.isDark)
-                        else -> MochiPalette.Slate.resolve(cs.isDark)
-                    }
-                    val removeAction = MochiSwipeAction(
-                        label = "移除",
-                        color = red,
-                        onClick = {
-                            store.removeTask(task.key)
-                            toast.show("已移除本机记录")
-                        },
-                        removesRow = true,
-                        icon = { tint -> MochiLucideIcon("trash-2", size = 18.dp, tint = tint) },
-                    )
-                    MochiSwipeRow(actions = listOf(removeAction)) {
+                if (filteredTasks.isEmpty()) {
+                    row(key = "no-match") {
                         MochiListRow(
-                            title = task.title.ifBlank { BiliRefs.labelOf(task.bv, task.p) },
-                            subtitle = BiliRefs.formatRelativeTime(task.at).ifBlank { null },
-                            value = when {
-                                task.duration > 0 -> BiliRefs.formatDuration(task.duration)
-                                task.p > 1 -> "P${task.p}"
-                                else -> null
-                            },
-                            status = {
-                                MochiListStatusChip(
-                                    text = BiliRefs.stateLabel(task),
-                                    containerColor = tone.copy(alpha = if (cs.isDark) 0.20f else 0.12f),
-                                    contentColor = tone,
-                                )
-                            },
-                            onClick = { onOpenDetail(task.bv, task.p) },
+                            title = "没有匹配的任务",
+                            subtitle = "换个关键词试试",
                         )
                     }
-                }
-            }
-
-            if (state.tasks.size >= 2) {
-                item(key = "clear-tasks") {
-                    MochiListSection {
-                        MochiListButton(
-                            text = "清空本机任务列表",
-                            destructive = true,
-                            centered = true,
-                            onClick = { confirmClearTasks = true },
+                } else {
+                    rows(filteredTasks, key = { it.key }) { task ->
+                        val red = MochiPalette.Red.resolve(cs.isDark)
+                        val tone = when (task.state) {
+                            BiliTaskState.SUMMARY_READY -> when (task.imaOk) {
+                                false -> red
+                                else -> MochiPalette.Green.resolve(cs.isDark)
+                            }
+                            BiliTaskState.RUNNING -> MochiPalette.Blue.resolve(cs.isDark)
+                            BiliTaskState.FAILED -> red
+                            BiliTaskState.PENDING -> MochiPalette.Amber.resolve(cs.isDark)
+                            else -> MochiPalette.Slate.resolve(cs.isDark)
+                        }
+                        val removeAction = MochiSwipeAction(
+                            label = "移除",
+                            color = red,
+                            onClick = {
+                                store.removeTask(task.key)
+                                toast.show("已移除本机记录")
+                            },
+                            removesRow = true,
+                            icon = { tint -> MochiLucideIcon("trash-2", size = 18.dp, tint = tint) },
                         )
+                        MochiSwipeRow(actions = listOf(removeAction)) {
+                            MochiListRow(
+                                title = task.title.ifBlank { BiliRefs.labelOf(task.bv, task.p) },
+                                subtitle = BiliRefs.taskSubtitle(task).ifBlank { null },
+                                status = {
+                                    MochiListStatusChip(
+                                        text = BiliRefs.stateLabel(task),
+                                        containerColor = tone.copy(alpha = if (cs.isDark) 0.20f else 0.12f),
+                                        contentColor = tone,
+                                    )
+                                },
+                                onClick = { onOpenDetail(task.bv, task.p) },
+                            )
+                        }
                     }
                 }
             }
         }
     }
-
-    MochiDialog(
-        visible = confirmClearTasks,
-        onDismissRequest = { confirmClearTasks = false },
-        title = "清空本机任务列表？",
-        message = "只删除本机的任务记录与正文缓存，服务端的总结不受影响。",
-        actions = persistentListOf(
-            MochiDialogAction("取消", MochiDialogActionRole.Cancel) {
-                confirmClearTasks = false
-            },
-            MochiDialogAction("清空", MochiDialogActionRole.Destructive) {
-                confirmClearTasks = false
-                store.clearTasks()
-                toast.show("已清空本机任务列表")
-            },
-        ),
-    )
 }

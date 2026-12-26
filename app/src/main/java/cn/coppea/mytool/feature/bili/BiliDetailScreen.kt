@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -24,6 +26,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -33,6 +38,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -156,21 +162,28 @@ fun BiliDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    text = rawTitle,
-                    style = MochiTheme.textStyles.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                    color = cs.onSurface,
-                )
-                val meta = if (result != null) {
-                    BiliRefs.metaLine(result).ifBlank { BiliRefs.labelOf(bv, p) }
-                } else {
-                    BiliRefs.labelOf(bv, p)
+                SelectionContainer {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = rawTitle,
+                            style = MochiTheme.textStyles.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = cs.onSurface,
+                        )
+                        val meta = if (result != null) {
+                            BiliRefs.metaLine(result).ifBlank { BiliRefs.labelOf(bv, p) }
+                        } else {
+                            BiliRefs.labelOf(bv, p)
+                        }
+                        Text(
+                            text = meta,
+                            style = MochiTheme.textStyles.footnote,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
                 }
-                Text(
-                    text = meta,
-                    style = MochiTheme.textStyles.footnote,
-                    color = cs.onSurfaceVariant,
-                )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -266,65 +279,136 @@ fun BiliDetailScreen(
                     }
                 }
 
-                // Cardless Markdown content stream directly on canvas
-                itemsIndexed(mdBlocks, key = { index, _ -> "md-$index" }) { _, block ->
-                    when (block) {
-                        is BiliMdBlock.Heading -> {
-                            val headingStyle = if (block.level <= 2) {
-                                MochiTheme.textStyles.navTitle.copy(fontWeight = FontWeight.Bold)
-                            } else {
-                                MochiTheme.textStyles.body.copy(fontWeight = FontWeight.SemiBold)
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 6.dp),
+                // Cardless selectable Markdown content stream directly on canvas
+                if (mdBlocks.isNotEmpty()) {
+                    item(key = "md-body") {
+                        val codeBg = cs.onSurface.copy(alpha = if (cs.isDark) 0.14f else 0.08f)
+                        val quoteBg = cs.onSurface.copy(alpha = if (cs.isDark) 0.08f else 0.05f)
+                        val quoteBar = cs.primary.copy(alpha = 0.72f)
+                        SelectionContainer {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                BasicText(
-                                    text = buildRichText(block.spans, cs.primary, onTimestampClick = openVideoAt),
-                                    style = headingStyle.copy(color = cs.onSurface),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                val ts = block.trailingTimestamp
-                                if (ts != null) {
-                                    TimestampPill(
-                                        label = ts.label,
-                                        tint = cs.primary,
-                                        onClick = { openVideoAt(ts.seconds) },
-                                    )
+                                mdBlocks.forEach { block ->
+                                    when (block) {
+                                        is BiliMdBlock.Heading -> {
+                                            val headingStyle = if (block.level <= 2) {
+                                                MochiTheme.textStyles.navTitle.copy(fontWeight = FontWeight.Bold)
+                                            } else {
+                                                MochiTheme.textStyles.body.copy(fontWeight = FontWeight.SemiBold)
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(top = 6.dp),
+                                            ) {
+                                                BasicText(
+                                                    text = buildRichText(
+                                                        block.spans,
+                                                        cs.primary,
+                                                        codeBg,
+                                                        onTimestampClick = openVideoAt,
+                                                    ),
+                                                    style = headingStyle.copy(color = cs.onSurface),
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                val ts = block.trailingTimestamp
+                                                if (ts != null) {
+                                                    DisableSelection {
+                                                        TimestampPill(
+                                                            label = ts.label,
+                                                            tint = cs.primary,
+                                                            onClick = { openVideoAt(ts.seconds) },
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        is BiliMdBlock.BulletItem -> {
+                                            Row(
+                                                verticalAlignment = Alignment.Top,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 4.dp),
+                                            ) {
+                                                DisableSelection {
+                                                    Text(
+                                                        text = "•",
+                                                        style = MochiTheme.textStyles.body,
+                                                        color = cs.onSurfaceVariant,
+                                                    )
+                                                }
+                                                BasicText(
+                                                    text = buildRichText(
+                                                        block.spans,
+                                                        cs.primary,
+                                                        codeBg,
+                                                        onTimestampClick = openVideoAt,
+                                                    ),
+                                                    style = MochiTheme.textStyles.body.copy(color = cs.onSurface),
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                        }
+
+                                        is BiliMdBlock.Blockquote -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(MochiRoundedRectangle(10.dp))
+                                                    .background(quoteBg)
+                                                    .drawBehind {
+                                                        drawRect(
+                                                            color = quoteBar,
+                                                            topLeft = Offset.Zero,
+                                                            size = Size(3.dp.toPx(), size.height),
+                                                        )
+                                                    }
+                                                    .padding(start = 14.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                                            ) {
+                                                BasicText(
+                                                    text = buildRichText(
+                                                        block.spans,
+                                                        cs.primary,
+                                                        codeBg,
+                                                        onTimestampClick = openVideoAt,
+                                                    ),
+                                                    style = MochiTheme.textStyles.subhead.copy(color = cs.onSurfaceVariant),
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                )
+                                            }
+                                        }
+
+                                        BiliMdBlock.Divider -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 4.dp)
+                                                    .height(0.5.dp)
+                                                    .background(cs.outlineVariant.copy(alpha = 0.45f)),
+                                            )
+                                        }
+
+                                        is BiliMdBlock.Paragraph -> {
+                                            BasicText(
+                                                text = buildRichText(
+                                                    block.spans,
+                                                    cs.primary,
+                                                    codeBg,
+                                                    onTimestampClick = openVideoAt,
+                                                ),
+                                                style = MochiTheme.textStyles.body.copy(color = cs.onSurface),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                        }
-
-                        is BiliMdBlock.BulletItem -> {
-                            Row(
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 4.dp),
-                            ) {
-                                Text(
-                                    text = "•",
-                                    style = MochiTheme.textStyles.body,
-                                    color = cs.onSurfaceVariant,
-                                )
-                                BasicText(
-                                    text = buildRichText(block.spans, cs.primary, onTimestampClick = openVideoAt),
-                                    style = MochiTheme.textStyles.body.copy(color = cs.onSurface),
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-
-                        is BiliMdBlock.Paragraph -> {
-                            BasicText(
-                                text = buildRichText(block.spans, cs.primary, onTimestampClick = openVideoAt),
-                                style = MochiTheme.textStyles.body.copy(color = cs.onSurface),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
                         }
                     }
                 }
@@ -504,6 +588,7 @@ private fun TimestampPill(
 private fun buildRichText(
     spans: List<BiliInlineSpan>,
     linkColor: Color,
+    codeBg: Color,
     onTimestampClick: (Int) -> Unit,
 ): AnnotatedString = buildAnnotatedString {
     val linkStyles = TextLinkStyles(
@@ -519,6 +604,18 @@ private fun buildRichText(
                 val start = length
                 append(span.text)
                 addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), start, length)
+            }
+            is BiliInlineSpan.Code -> {
+                val start = length
+                append(span.text)
+                addStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        background = codeBg,
+                    ),
+                    start,
+                    length,
+                )
             }
             is BiliInlineSpan.Timestamp -> {
                 val start = length
