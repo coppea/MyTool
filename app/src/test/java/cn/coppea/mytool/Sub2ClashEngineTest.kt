@@ -394,6 +394,117 @@ class Sub2ClashEngineTest {
     }
 
     @Test
+    fun failedLineDoesNotLeakUnknownParamsIntoResult() {
+        val bad = "vless://$validUuid@bad.example.com:443?security=reality&foo=bar#BadNode"
+        val good = "vless://$validUuid@good.example.com:443?security=tls&sni=good.example.com#GoodNode"
+        val res = Sub2ClashEngine.parseSubscription("$bad\n$good")
+        assertEquals(1, res.errors.size)
+        assertEquals(1, res.stats.total)
+        assertTrue("Expected no leaked unknown params, got ${res.unknown}", res.unknown.isEmpty())
+    }
+
+    @Test
+    fun rejectsOutOfRangePortsAndMalformedVlessPort() {
+        val userB64 = Base64.getEncoder().encodeToString("aes-256-gcm:pw".toByteArray(StandardCharsets.UTF_8))
+        val legacyHighPort = Base64.getEncoder().encodeToString("aes-256-gcm:pw@a.example:70000".toByteArray(StandardCharsets.UTF_8))
+        val res = Sub2ClashEngine.parseSubscription(
+            listOf(
+                "vless://$validUuid@a.example:70000?security=tls#High",
+                "vless://$validUuid@a.example:abc?security=tls#BadPort",
+                "ss://$userB64@a.example:70000#SsHigh",
+                "ss://$legacyHighPort#SsLegacyHigh",
+            ).joinToString("\n"),
+        )
+        assertEquals(0, res.stats.total)
+        assertEquals(4, res.errors.size)
+    }
+
+    @Test
+    fun rejectsFlowWithTcpHttpHeaderObfuscation() {
+        val res = Sub2ClashEngine.parseSubscription(
+            listOf(
+                "vless://$validUuid@a.example:443?type=tcp&headerType=http&flow=xtls-rprx-vision&security=tls#TcpHttp",
+                "vless://$validUuid@b.example:443?type=raw&headerType=http&flow=xtls-rprx-vision&security=tls#RawHttp",
+            ).joinToString("\n"),
+        )
+        assertEquals(0, res.stats.total)
+        assertEquals(2, res.errors.size)
+    }
+
+    @Test
+    fun syncsUnknownParamsAfterDedupeAndRename() {
+        val dup1 = "vless://$validUuid@a.example:443?security=tls&sni=a.example&xfoo=1#Dup"
+        val dup2 = "vless://$validUuid@a.example:443?sni=a.example&security=tls&xfoo=1#DupCopy"
+        val reserved = "vless://$validUuid@b.example:443?security=tls&sni=b.example&xbar=2#DIRECT"
+        val same1 = "vless://$validUuid@c.example:443?security=tls&sni=c1.example&xbaz=3#HK"
+        val same2 = "vless://$validUuid@c.example:443?security=tls&sni=c2.example&xbaz=3#HK"
+
+        val res = Sub2ClashEngine.parseSubscription(listOf(dup1, dup2, reserved, same1, same2).joinToString("\n"))
+        assertTrue("Unexpected errors: ${res.errors}", res.errors.isEmpty())
+        assertEquals(4, res.stats.total)
+        assertEquals(1, res.stats.duplicated)
+        assertEquals(listOf("Dup", "Node - DIRECT", "HK", "HK-2"), res.unknown.map { it.name })
+    }
+
+    @Test
+    fun downloadSettingsHandlesArrayEchValidatesRealityAndReportsUnknownKeys() {
+        val validExtra = """{"xmux":{"maxConcurrency":2,"customXmux":1},"downloadSettings":{"address":"dl.example.com","port":8443,"network":"xhttp","security":"tls","tlsSettings":{"serverName":"dl.example.com","echConfigList":["cloudflare-ech.com+https://1.1.1.1/dns-query"]},"realitySettings":{"publicKey":"$validPbk=","shortId":"abcd"},"unknownDl":true}}"""
+        val badPortExtra = """{"downloadSettings":{"address":"dl.example.com","port":70000}}"""
+        val badPbkExtra = """{"downloadSettings":{"address":"dl.example.com","port":443,"realitySettings":{"publicKey":"too-short"}}}"""
+
+        val res = Sub2ClashEngine.parseSubscription(
+            listOf(
+                "vless://$validUuid@x1.example:443?type=xhttp&security=tls&extra=${URLEncoder.encode(validExtra, "UTF-8")}#OK",
+                "vless://$validUuid@x2.example:443?type=xhttp&security=tls&extra=${URLEncoder.encode(badPortExtra, "UTF-8")}#BadPort",
+                "vless://$validUuid@x3.example:443?type=xhttp&security=tls&extra=${URLEncoder.encode(badPbkExtra, "UTF-8")}#BadPbk",
+            ).joinToString("\n"),
+        )
+        assertEquals(1, res.stats.total)
+        assertEquals(2, res.errors.size)
+
+        val dl = (res.proxies[0]["xhttp-opts"] as JsonObject)["download-settings"] as JsonObject
+        val echOpts = dl["ech-opts"] as JsonObject
+        assertEquals("cloudflare-ech.com", echOpts.str("query-server-name"))
+        val ro = dl["reality-opts"] as JsonObject
+        assertEquals(validPbk, ro.str("public-key"))
+        assertEquals("abcd", ro.str("short-id"))
+
+        val allUnknown = res.unknown.flatMap { it.params }
+        assertTrue("Expected extra.xmux.customXmux in $allUnknown", allUnknown.contains("extra.xmux.customXmux"))
+        assertTrue("Expected extra.downloadSettings.unknownDl in $allUnknown", allUnknown.contains("extra.downloadSettings.unknownDl"))
+        assertTrue("Bad lines must not leak unknown params: ${res.unknown}", res.unknown.all { it.name == "OK" })
+    }
+
+    @Test
+    fun handlesSsTrailingSlashTypeRawShadowTlsAliasesAndUnknownPluginOpts() {
+        val userB64 = Base64.getEncoder().encodeToString("aes-256-gcm:pw".toByteArray(StandardCharsets.UTF_8))
+        val legacyRawB64 = Base64.getEncoder().encodeToString("aes-256-gcm:pw@l.example:8388".toByteArray(StandardCharsets.UTF_8))
+
+        val res = Sub2ClashEngine.parseSubscription(
+            listOf(
+                "ss://$legacyRawB64/?plugin=obfs-local;obfs=http;obfs-host=bing.com#L",
+                "ss://$userB64@r.example:8388?type=raw#R",
+                "ss://$userB64@st.example:443?plugin=shadow-tls;sni=st.example.com;password=pw;version=v3#ST",
+                "ss://$userB64@v2.example:443?plugin=v2ray-plugin;tls;fp=chrome;customOpt=1#V2",
+            ).joinToString("\n"),
+        )
+        assertTrue("Unexpected errors: ${res.errors}", res.errors.isEmpty())
+        assertEquals(4, res.stats.total)
+        assertEquals("obfs", res.proxies[0].str("plugin"))
+        assertEquals("r.example", res.proxies[1].str("server"))
+
+        val stOpts = res.proxies[2]["plugin-opts"] as JsonObject
+        assertEquals("st.example.com", stOpts.str("host"))
+        assertEquals(3, stOpts.int("version"))
+
+        val v2Opts = res.proxies[3]["plugin-opts"] as JsonObject
+        assertEquals("chrome", v2Opts.str("fingerprint"))
+        assertEquals(1, res.unknown.size)
+        assertEquals("V2", res.unknown[0].name)
+        assertEquals(listOf("plugin.customopt"), res.unknown[0].params)
+    }
+
+    @Test
     fun verifiesGeneratedYamlWithRealMihomoKernelWhenAvailable() {
         val realityPbk = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(ByteArray(32) { (it + 1).toByte() })

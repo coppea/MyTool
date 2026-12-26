@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -22,7 +23,6 @@ import cn.coppea.mytool.core.ui.MochiPill
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonPrimitive
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
@@ -42,6 +42,12 @@ import ui.feice.mochi.theme.MochiTheme
 private const val MAX_DISPLAYED_ERRORS = 30
 private const val MAX_DISPLAYED_NODES = 50
 private const val INPUT_PREVIEW_MAX_CHARS = 52
+private const val MAX_SAVED_INPUT_CHARS = 16 * 1024
+
+private val BoundedInputSaver: Saver<String, String> = Saver(
+    save = { if (it.length <= MAX_SAVED_INPUT_CHARS) it else "" },
+    restore = { it },
+)
 
 private data class ProxySummary(
     val name: String,
@@ -56,8 +62,9 @@ fun SubConvScreen(
     toast: MochiToastState,
     backTitle: (String) -> String,
 ) {
-    var input by rememberSaveable { mutableStateOf("") }
+    var input by rememberSaveable(stateSaver = BoundedInputSaver) { mutableStateOf("") }
     var result by remember { mutableStateOf<Sub2ClashEngine.ConversionResult?>(null) }
+    var lastConvertedInput by remember { mutableStateOf<String?>(null) }
     var inputExpanded by rememberSaveable { mutableStateOf(true) }
     var yamlExpanded by rememberSaveable { mutableStateOf(false) }
     var showAllNodes by rememberSaveable { mutableStateOf(false) }
@@ -69,6 +76,7 @@ fun SubConvScreen(
         }
         val parsed = Sub2ClashEngine.parseSubscription(raw)
         result = parsed
+        lastConvertedInput = raw
         if (parsed.yamlLines.isNotEmpty()) {
             inputExpanded = false
             yamlExpanded = false
@@ -116,6 +124,7 @@ fun SubConvScreen(
                     onClick = {
                         input = ""
                         result = null
+                        lastConvertedInput = null
                         inputExpanded = true
                         yamlExpanded = false
                         showAllNodes = false
@@ -282,6 +291,7 @@ fun SubConvScreen(
         // 3. Structured node summary list + collapsible raw YAML source
         if (current != null && current.yamlLines.isNotEmpty()) {
             val autoCopied = !hasUnrecognizedParams(current)
+            val isInputDirty = lastConvertedInput != null && input != lastConvertedInput
             val visibleCount = if (showAllNodes) {
                 current.proxies.size
             } else {
@@ -289,7 +299,11 @@ fun SubConvScreen(
             }
 
             MochiListSection(
-                header = if (autoCopied) "转换结果（已自动复制）" else "转换结果（请核对后手动复制）",
+                header = when {
+                    isInputDirty -> "转换结果（输入已修改，请重新转换）"
+                    autoCopied -> "转换结果（已自动复制）"
+                    else -> "转换结果（请核对后手动复制）"
+                },
                 footer = "点击单条复制该节点；不含 proxies: 头，可直接粘贴进现有配置的 proxies 列表下。",
             ) {
                 MochiListRow(
@@ -395,9 +409,8 @@ private fun summarizeProxy(proxy: JsonObject): ProxySummary {
                 proxy.str("tls") == "true" -> "TLS"
                 else -> "明文"
             }
-            val transport = proxy.str("flow").ifEmpty { "" }.let { flow ->
-                if (flow.isNotEmpty()) "Vision" else proxy.str("network").uppercase()
-            }
+            val flow = proxy.str("flow")
+            val transport = if (flow.isNotEmpty()) "Vision" else proxy.str("network").uppercase()
             listOf("VLESS", security, transport).filter { it.isNotEmpty() }.joinToString(" · ")
         }
 
@@ -419,7 +432,7 @@ private fun summarizeProxy(proxy: JsonObject): ProxySummary {
 }
 
 private fun JsonObject.str(key: String): String =
-    (this[key] as? JsonPrimitive)?.jsonPrimitive?.content.orEmpty()
+    (this[key] as? JsonPrimitive)?.content.orEmpty()
 
 private fun formatStatsSubtitle(stats: Sub2ClashEngine.ConversionStats): String {
     val parts = mutableListOf<String>()

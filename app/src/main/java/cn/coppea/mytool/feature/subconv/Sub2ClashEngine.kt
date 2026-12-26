@@ -104,10 +104,17 @@ object Sub2ClashEngine {
         val unknown = mutableListOf<UnknownParamInfo>()
     }
 
+    private data class HostPort(
+        val host: String,
+        val port: Int?,
+        val hasPort: Boolean,
+    )
+
     private data class Authority(
         val userinfo: String,
         val host: String,
         val port: Int?,
+        val hasPort: Boolean,
     )
 
     fun b64decodeUtf8(input: String): String {
@@ -146,6 +153,7 @@ object Sub2ClashEngine {
         val lines = expandSubscription(raw)
         val ctx = ParseContext()
         val parsed = mutableListOf<JsonObject>()
+        val perProxyUnknown = ArrayList<List<UnknownParamInfo>>()
         val errors = mutableListOf<ParseError>()
         var skipped = 0
 
@@ -172,8 +180,8 @@ object Sub2ClashEngine {
                 continue
             }
 
+            val before = ctx.unknown.size
             try {
-                val before = ctx.unknown.size
                 val proxy = when (scheme) {
                     "vless" -> parseVless(rest, ctx)
                     "ss" -> parseSs(rest, ctx)
@@ -185,36 +193,49 @@ object Sub2ClashEngine {
                     ?.jsonPrimitive
                     ?.content == "true"
 
+                val entryUnknown = ArrayList<UnknownParamInfo>(ctx.unknown.size - before)
                 for (k in before until ctx.unknown.size) {
-                    val u = ctx.unknown[k]
-                    ctx.unknown[k] = u.copy(name = proxyName, mlkemOn = mlkemOn)
+                    val updated = ctx.unknown[k].copy(name = proxyName, mlkemOn = mlkemOn)
+                    ctx.unknown[k] = updated
+                    entryUnknown.add(updated)
                 }
                 parsed.add(proxy)
+                perProxyUnknown.add(entryUnknown)
             } catch (e: Exception) {
+                while (ctx.unknown.size > before) {
+                    ctx.unknown.removeAt(ctx.unknown.lastIndex)
+                }
                 errors.add(ParseError(idx + 1, e.message ?: e.toString()))
             }
         }
 
-        val deduped = dedupeRename(parsed)
+        val (renamedProxies, duplicated, keptIndices) = dedupeRenameTracked(parsed)
+        val finalUnknown = ArrayList<UnknownParamInfo>()
+        for ((finalIdx, origIdx) in keptIndices.withIndex()) {
+            val finalName = renamedProxies[finalIdx].stringOrEmpty("name")
+            for (info in perProxyUnknown[origIdx]) {
+                finalUnknown.add(info.copy(name = finalName))
+            }
+        }
         val byType = LinkedHashMap<String, Int>()
-        for (p in deduped.proxies) {
+        for (p in renamedProxies) {
             val type = p["type"]?.jsonPrimitive?.content.orEmpty()
             byType[type] = (byType[type] ?: 0) + 1
         }
-        val yamlLines = toYamlLines(deduped.proxies)
+        val yamlLines = toYamlLines(renamedProxies)
         val yamlText = if (yamlLines.isEmpty()) "" else yamlLines.joinToString("\n") + "\n"
 
         return ConversionResult(
-            proxies = deduped.proxies,
+            proxies = renamedProxies,
             yamlLines = yamlLines,
             yamlText = yamlText,
             errors = errors,
-            unknown = ctx.unknown,
+            unknown = finalUnknown,
             stats = ConversionStats(
-                total = deduped.proxies.size,
+                total = renamedProxies.size,
                 byType = byType,
                 skipped = skipped,
-                duplicated = deduped.duplicated,
+                duplicated = duplicated,
             ),
         )
     }
@@ -228,11 +249,17 @@ object Sub2ClashEngine {
     }
 
     fun dedupeRename(proxies: List<JsonObject>): DedupeResult {
+        val (renamed, duplicated, _) = dedupeRenameTracked(proxies)
+        return DedupeResult(renamed, duplicated)
+    }
+
+    private fun dedupeRenameTracked(proxies: List<JsonObject>): Triple<List<JsonObject>, Int, List<Int>> {
         val seen = HashSet<String>()
         val kept = ArrayList<JsonObject>(proxies.size)
+        val keptIndices = ArrayList<Int>(proxies.size)
         var duplicated = 0
 
-        for (p in proxies) {
+        for ((idx, p) in proxies.withIndex()) {
             val withoutName = JsonObject(p.filterKeys { it != "name" })
             val key = compactJson.encodeToString(JsonElement.serializer(), canonicalize(withoutName))
             if (!seen.add(key)) {
@@ -240,6 +267,7 @@ object Sub2ClashEngine {
                 continue
             }
             kept.add(p)
+            keptIndices.add(idx)
         }
 
         val usedLower = HashSet<String>()
@@ -261,7 +289,7 @@ object Sub2ClashEngine {
             renamed.add(JsonObject(rebuilt))
         }
 
-        return DedupeResult(renamed, duplicated)
+        return Triple(renamed, duplicated, keptIndices)
     }
 
     private fun expandSubscription(text: String): List<String> {
@@ -321,6 +349,10 @@ object Sub2ClashEngine {
             val net = (query["type"] ?: "tcp").trim().lowercase()
             if (net.isNotEmpty() && net != "tcp" && net != "raw" && net != "none") {
                 throw IllegalArgumentException("flow 只能配 tcp 传输（当前 type=$net）")
+            }
+            val headerType = query["headerType"].orEmpty().trim().lowercase()
+            if (headerType.isNotEmpty() && headerType != "none") {
+                throw IllegalArgumentException("flow 不能与 headerType=$headerType 同用（XTLS 流控仅支持纯 TCP）")
             }
         }
 
@@ -595,7 +627,7 @@ object Sub2ClashEngine {
 
                 "xmux", "reuse-settings" -> {
                     val xmuxObj = v as? JsonObject ?: continue
-                    val reuse = mapXmux(xmuxObj)
+                    val reuse = mapXmux(xmuxObj, ctx, "$prefix.$k")
                     if (reuse.isNotEmpty()) target["reuse-settings"] = JsonObject(reuse)
                 }
 
@@ -620,8 +652,13 @@ object Sub2ClashEngine {
         }
     }
 
-    private fun mapXmux(obj: JsonObject): Map<String, JsonElement> {
+    private fun mapXmux(
+        obj: JsonObject,
+        ctx: ParseContext,
+        prefix: String,
+    ): Map<String, JsonElement> {
         val reuse = LinkedHashMap<String, JsonElement>()
+        val unknownKeys = mutableListOf<String>()
         for ((k, v) in obj) {
             val outKey = when (k) {
                 "maxConcurrency", "max-concurrency" -> "max-concurrency"
@@ -630,9 +667,22 @@ object Sub2ClashEngine {
                 "hMaxRequestTimes", "h-max-request-times" -> "h-max-request-times"
                 "hMaxReusableSecs", "h-max-reusable-secs" -> "h-max-reusable-secs"
                 "hKeepAlivePeriod", "h-keep-alive-period" -> "h-keep-alive-period"
-                else -> continue
+                else -> {
+                    unknownKeys.add("$prefix.$k")
+                    continue
+                }
             }
             jsonRangeOrScalar(v)?.let { reuse[outKey] = it }
+        }
+        if (unknownKeys.isNotEmpty()) {
+            ctx.unknown.add(
+                UnknownParamInfo(
+                    name = "",
+                    params = unknownKeys,
+                    upstream = emptyList(),
+                    mlkemOn = false,
+                ),
+            )
         }
         return reuse
     }
@@ -643,6 +693,7 @@ object Sub2ClashEngine {
         prefix: String,
     ): Map<String, JsonElement> {
         val dl = LinkedHashMap<String, JsonElement>()
+        val unknownKeys = mutableListOf<String>()
         for ((k, v) in obj) {
             when (k) {
                 "address", "server" -> {
@@ -650,7 +701,20 @@ object Sub2ClashEngine {
                     dl["server"] = JsonPrimitive(stripIpv6Brackets(rawServer))
                 }
 
-                "port" -> jsonInt(v)?.let { dl["port"] = JsonPrimitive(it) }
+                "port" -> {
+                    val portVal = jsonInt(v)
+                    if (portVal == null || portVal !in 1..65535) {
+                        throw IllegalArgumentException("downloadSettings 端口非法（应为 1-65535）")
+                    }
+                    dl["port"] = JsonPrimitive(portVal)
+                }
+
+                "network" -> {
+                    val net = jsonNonBlankString(v)?.lowercase().orEmpty()
+                    if (net.isNotEmpty() && net != "xhttp" && net != "splithttp") {
+                        unknownKeys.add("$prefix.network=$net")
+                    }
+                }
 
                 "security" -> {
                     val sec = jsonNonBlankString(v)?.lowercase().orEmpty()
@@ -690,7 +754,7 @@ object Sub2ClashEngine {
                     val insecure = ts["allowInsecure"] ?: ts["insecure"]
                     jsonBool(insecure)?.let { dl["skip-cert-verify"] = JsonPrimitive(it) }
                     val echEl = ts["echConfigList"] ?: ts["ech"]
-                    jsonNonBlankString(echEl)?.let { rawEch ->
+                    extractEchString(echEl)?.let { rawEch ->
                         buildEchOpts(rawEch)?.let { dl["ech-opts"] = it }
                     }
                 }
@@ -700,8 +764,12 @@ object Sub2ClashEngine {
                     jsonNonBlankString(rs["serverName"])?.let { dl["servername"] = JsonPrimitive(it) }
                     jsonNonBlankString(rs["fingerprint"])?.let { dl["client-fingerprint"] = JsonPrimitive(it) }
                     val ro = LinkedHashMap<String, JsonElement>()
-                    jsonNonBlankString(rs["publicKey"])?.let { ro["public-key"] = JsonPrimitive(it) }
-                    jsonNonBlankString(rs["shortId"])?.let { ro["short-id"] = JsonPrimitive(it) }
+                    jsonNonBlankString(rs["publicKey"])?.let { rawPbk ->
+                        ro["public-key"] = JsonPrimitive(requireRealityKey(rawPbk))
+                    }
+                    jsonNonBlankString(rs["shortId"])?.let { rawSid ->
+                        checkRealityShortId(rawSid)?.let { ro["short-id"] = JsonPrimitive(it) }
+                    }
                     val mlkemEl = rs["support-x25519mlkem768"] ?: rs["supportX25519mlkem768"]
                     if (jsonBool(mlkemEl) == true) ro["support-x25519mlkem768"] = JsonPrimitive(true)
                     if (ro.isNotEmpty()) dl["reality-opts"] = JsonObject(ro)
@@ -721,9 +789,26 @@ object Sub2ClashEngine {
                         mapXhttpExtraFields(dl, JsonObject(remaining), ctx, "$prefix.xhttpSettings")
                     }
                 }
+
+                else -> unknownKeys.add("$prefix.$k")
             }
         }
+        if (unknownKeys.isNotEmpty()) {
+            ctx.unknown.add(
+                UnknownParamInfo(
+                    name = "",
+                    params = unknownKeys,
+                    upstream = emptyList(),
+                    mlkemOn = false,
+                ),
+            )
+        }
         return dl
+    }
+
+    private fun extractEchString(el: JsonElement?): String? = when (el) {
+        is JsonArray -> el.firstNotNullOfOrNull { jsonNonBlankString(it) }
+        else -> jsonNonBlankString(el)
     }
 
     private fun mapAlpnElement(el: JsonElement?): JsonArray? = when (el) {
@@ -763,7 +848,7 @@ object Sub2ClashEngine {
             host = s.first
             port = s.second
         } else {
-            val decoded = b64decodeUtf8(head)
+            val decoded = b64decodeUtf8(head.trimEnd('/'))
             if (decoded.isEmpty()) throw IllegalArgumentException("Base64 解码失败（不是合法 ss 链接）")
             val at = decoded.lastIndexOf('@')
             if (at < 0) throw IllegalArgumentException("ss 内容缺少 @（既不是 SIP002 也不是 legacy 格式）")
@@ -780,18 +865,12 @@ object Sub2ClashEngine {
             }
             val slash = tailWithoutQuery.indexOf('/')
             val hostport = if (slash >= 0) tailWithoutQuery.substring(0, slash) else tailWithoutQuery
-            val (parsedHost, parsedPort) = splitHostPort(hostport)
-            if (parsedHost.isEmpty()) throw IllegalArgumentException("缺少服务器地址")
-            val hasPort = if (hostport.startsWith('[')) {
-                val close = hostport.indexOf(']')
-                close > 1 && hostport.substring(close + 1).startsWith(':')
-            } else {
-                hostport.lastIndexOf(':') > 0
-            }
-            if (!hasPort) throw IllegalArgumentException("ss 内容缺少端口")
-            if (parsedPort == null || parsedPort <= 0) throw IllegalArgumentException("ss 端口非法")
-            host = parsedHost
-            port = parsedPort
+            val hp = splitHostPort(hostport)
+            if (hp.host.isEmpty()) throw IllegalArgumentException("缺少服务器地址")
+            if (!hp.hasPort) throw IllegalArgumentException("ss 内容缺少端口")
+            if (hp.port == null || hp.port !in 1..65535) throw IllegalArgumentException("ss 端口非法")
+            host = hp.host
+            port = hp.port
         }
 
         val sep = userinfo.indexOf(':')
@@ -801,7 +880,7 @@ object Sub2ClashEngine {
         if (cipher.isEmpty()) throw IllegalArgumentException("ss 缺少加密方式")
 
         val ssNet = query["type"].orEmpty().lowercase()
-        if (ssNet.isNotEmpty() && ssNet != "tcp" && ssNet != "none") {
+        if (ssNet.isNotEmpty() && ssNet != "tcp" && ssNet != "raw" && ssNet != "none") {
             throw IllegalArgumentException("ss 的 $ssNet 传输层暂不支持（mihomo 需 v2ray-plugin 配置，请手动补）")
         }
         val ssSec = query["security"].orEmpty().lowercase()
@@ -823,7 +902,7 @@ object Sub2ClashEngine {
         if (uotVal == "1" || uotVal.equals("true", ignoreCase = true)) {
             map["udp-over-tcp"] = JsonPrimitive(true)
         }
-        applySsPlugin(map, query["plugin"])
+        applySsPlugin(map, query["plugin"], ctx)
         return JsonObject(map)
     }
 
@@ -836,6 +915,7 @@ object Sub2ClashEngine {
     private fun applySsPlugin(
         p: MutableMap<String, JsonElement>,
         plugin: String?,
+        ctx: ParseContext,
     ) {
         if (plugin.isNullOrBlank()) return
         val parts = splitUnescaped(plugin, ';')
@@ -854,8 +934,10 @@ object Sub2ClashEngine {
                 if (flag.isNotEmpty()) opts[flag] = "true"
             }
         }
+        val consumed: Set<String>
         when (kind) {
             "obfs-local", "simple-obfs" -> {
+                consumed = setOf("obfs", "mode", "obfs-host", "host")
                 val o = LinkedHashMap<String, JsonElement>()
                 o["mode"] = JsonPrimitive(opts["obfs"] ?: opts["mode"] ?: "http")
                 o.putString("host", opts["obfs-host"] ?: opts["host"])
@@ -864,6 +946,11 @@ object Sub2ClashEngine {
             }
 
             "v2ray-plugin" -> {
+                consumed = setOf(
+                    "mode", "host", "path", "tls", "mux",
+                    "skip-cert-verify", "allowinsecure", "insecure",
+                    "v2ray-http-upgrade", "fingerprint", "fp",
+                )
                 val o = LinkedHashMap<String, JsonElement>()
                 o["mode"] = JsonPrimitive(opts["mode"]?.takeIf { it.isNotEmpty() } ?: "websocket")
                 o.putString("host", opts["host"])
@@ -881,15 +968,19 @@ object Sub2ClashEngine {
                 if (opts.containsKey("v2ray-http-upgrade")) {
                     o["v2ray-http-upgrade"] = JsonPrimitive(parseBool(opts["v2ray-http-upgrade"]))
                 }
+                o.putString("fingerprint", opts["fingerprint"] ?: opts["fp"])
                 p["plugin"] = JsonPrimitive("v2ray-plugin")
                 p["plugin-opts"] = JsonObject(o)
             }
 
             "shadow-tls" -> {
+                consumed = setOf("host", "sni", "password", "version")
                 val o = LinkedHashMap<String, JsonElement>()
-                o.putString("host", opts["host"])
+                o.putString("host", opts["host"] ?: opts["sni"])
                 o.putString("password", opts["password"])
-                parseInt(opts["version"])?.let { o["version"] = JsonPrimitive(it) }
+                opts["version"]?.trim()?.let { rawVer ->
+                    parseInt(rawVer.removePrefix("v").removePrefix("V"))
+                }?.let { o["version"] = JsonPrimitive(it) }
                 p["plugin"] = JsonPrimitive("shadow-tls")
                 p["plugin-opts"] = JsonObject(o)
             }
@@ -897,6 +988,17 @@ object Sub2ClashEngine {
             else -> {
                 throw IllegalArgumentException("ss 插件 $kind 暂不支持（缺少插件配置将导致节点无法连接）")
             }
+        }
+        val extraOpts = opts.keys.filter { it !in consumed }.map { "plugin.$it" }
+        if (extraOpts.isNotEmpty()) {
+            ctx.unknown.add(
+                UnknownParamInfo(
+                    name = "",
+                    params = extraOpts,
+                    upstream = emptyList(),
+                    mlkemOn = false,
+                ),
+            )
         }
     }
 
@@ -924,40 +1026,46 @@ object Sub2ClashEngine {
         val at = head.lastIndexOf('@')
         val userinfo = if (at >= 0) head.substring(0, at) else ""
         val hostport = if (at >= 0) head.substring(at + 1) else head
-        val (host, port) = splitHostPort(hostport)
+        val hp = splitHostPort(hostport)
         return Authority(
             userinfo = safeDecode(userinfo),
-            host = host,
-            port = port,
+            host = hp.host,
+            port = hp.port,
+            hasPort = hp.hasPort,
         )
     }
 
-    private fun splitHostPort(rawHostPort: String): Pair<String, Int?> {
+    private fun splitHostPort(rawHostPort: String): HostPort {
         val slash = rawHostPort.indexOf('/')
         val hostport = if (slash >= 0) rawHostPort.substring(0, slash) else rawHostPort
         val host: String
         val portRaw: String
+        val hasPort: Boolean
         if (hostport.startsWith('[')) {
             val end = hostport.indexOf(']')
             if (end > 1) {
                 host = hostport.substring(1, end)
                 val tail = hostport.substring(end + 1)
-                portRaw = if (tail.startsWith(':')) tail.substring(1) else ""
+                hasPort = tail.startsWith(':')
+                portRaw = if (hasPort) tail.substring(1) else ""
             } else {
                 host = ""
+                hasPort = false
                 portRaw = ""
             }
         } else {
             val ci = hostport.lastIndexOf(':')
             if (ci > 0) {
                 host = hostport.substring(0, ci)
+                hasPort = true
                 portRaw = hostport.substring(ci + 1)
             } else {
                 host = hostport
+                hasPort = false
                 portRaw = ""
             }
         }
-        return safeDecode(host) to parseInt(portRaw.trim())
+        return HostPort(safeDecode(host), parseInt(portRaw.trim()), hasPort)
     }
 
     private fun stripIpv6Brackets(raw: String): String =
@@ -1071,9 +1179,15 @@ object Sub2ClashEngine {
 
     private fun requireServer(authority: Authority, fallbackPort: Int): Pair<String, Int> {
         if (authority.host.isEmpty()) throw IllegalArgumentException("缺少服务器地址")
-        val port = authority.port ?: fallbackPort
-        if (port <= 0) throw IllegalArgumentException("缺少端口")
-        return authority.host to port
+        if (authority.hasPort) {
+            val p = authority.port
+            if (p == null || p !in 1..65535) {
+                throw IllegalArgumentException("端口非法（应为 1-65535）")
+            }
+            return authority.host to p
+        }
+        if (fallbackPort !in 1..65535) throw IllegalArgumentException("缺少端口")
+        return authority.host to fallbackPort
     }
 
     private fun requireUuid(raw: String): String {
