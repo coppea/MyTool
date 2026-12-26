@@ -4,6 +4,7 @@ import cn.coppea.mytool.core.security.EncryptingSecretStore
 import cn.coppea.mytool.core.security.KeyValueBackend
 import cn.coppea.mytool.core.security.SecretCrypto
 import cn.coppea.mytool.feature.ghpic.GhpicApi
+import cn.coppea.mytool.feature.ghpic.GhpicApiException
 import cn.coppea.mytool.feature.ghpic.GhpicClient
 import cn.coppea.mytool.feature.ghpic.GhpicConfig
 import cn.coppea.mytool.feature.ghpic.GhpicCopyFormat
@@ -14,6 +15,7 @@ import cn.coppea.mytool.feature.ghpic.GhpicRemoteImage
 import cn.coppea.mytool.feature.ghpic.GhpicStore
 import cn.coppea.mytool.feature.ghpic.GhpicUploadResult
 import cn.coppea.mytool.feature.ghpic.GhpicUrls
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -249,17 +251,112 @@ class GhpicTest {
         assertEquals("blob", GhpicUrls.formatLightboxMeta(fallbackItem, nowMs, zone))
     }
 
+    @Test
+    fun urlTemplateValidationAndConfigRefreshWork() = runTest {
+        assertEquals(null, GhpicUrls.validateUrlTemplate(""))
+        assertEquals(null, GhpicUrls.validateUrlTemplate("https://img.example.com/{path}"))
+        assertTrue(GhpicUrls.validateUrlTemplate("ftp://img.example.com/{path}") != null)
+        assertTrue(GhpicUrls.validateUrlTemplate("https://img.example.com/no-placeholder") != null)
+
+        val fakeApi = FakeGhpicApi()
+        val fakeStorage = FakeGhpicHistoryStorage()
+        val store = GhpicStore(createTestSecretStore(), fakeApi, fakeStorage)
+
+        assertTrue(store.saveConfig("tok", "alice", "pics", "main", "img", "invalid-tpl").isFailure)
+        assertTrue(store.saveConfig("tok", "alice", "pics", "main", "img", "").isSuccess)
+        val initialItem = GhpicHistoryItem(
+            path = "img/a.webp",
+            name = "a.webp",
+            url = "https://cdn.jsdelivr.net/gh/alice/pics@main/img/a.webp",
+            sha = "sha-a",
+        )
+        fakeStorage.saveItems(listOf(initialItem))
+        store.reloadAll()
+        assertEquals("https://cdn.jsdelivr.net/gh/alice/pics@main/img/a.webp", store.state.value.items.first().url)
+
+        // Updating template refreshes existing local URLs and persists them.
+        assertTrue(store.saveConfig("tok", "alice", "pics", "main", "img", "https://cdn.example.com/{path}").isSuccess)
+        assertEquals("https://cdn.example.com/img/a.webp", store.state.value.items.first().url)
+        assertEquals("https://cdn.example.com/img/a.webp", fakeStorage.loadItems().first().url)
+    }
+
+    @Test
+    fun uploadDeduplicatesPreservesShaHandles404AndPropagatesCancellation() = runTest {
+        val fakeApi = FakeGhpicApi()
+        val fakeStorage = FakeGhpicHistoryStorage()
+        val store = GhpicStore(createTestSecretStore(), fakeApi, fakeStorage)
+        store.saveConfig("tok", "alice", "pics", "main", "img", "").getOrThrow()
+
+        // Streaming upload deduplicates identical URLs and counts prepare failures without stopping.
+        val summary = store.uploadSources(listOf("ok1", "bad", "ok1")) { id, _ ->
+            if (id == "bad") throw IllegalStateException("decode error")
+            GhpicPreparedImage("$id.webp", id, byteArrayOf(1))
+        }
+        assertEquals(2, summary.uploaded)
+        assertEquals(1, summary.failed)
+        assertEquals(listOf("https://cdn/img/ok1.webp"), summary.urls)
+
+        // Duplicate upload returning empty sha preserves existing non-empty sha.
+        fakeApi.returnEmptyShaFor = setOf("ok1.webp")
+        val dupSummary = store.uploadBatch(listOf(GhpicPreparedImage("ok1.webp", "ok1", byteArrayOf(1))))
+        assertEquals(1, dupSummary.uploaded)
+        assertEquals("sha-new", store.state.value.items.first { it.name == "ok1.webp" }.sha)
+
+        // Deleting a record that returns HTTP 404 remotely cleans up local history as removedLocal.
+        fakeApi.notFoundDeletePaths = setOf("img/ok1.webp")
+        assertFalse(store.delete(store.state.value.items.first { it.name == "ok1.webp" }).getOrThrow())
+        assertTrue(store.state.value.items.none { it.name == "ok1.webp" })
+
+        val goneItem = GhpicHistoryItem(path = "img/gone.webp", name = "gone.webp", url = "https://cdn/g", sha = "sha-g")
+        fakeStorage.saveItems(listOf(goneItem))
+        store.reloadAll()
+        fakeApi.notFoundDeletePaths = setOf("img/gone.webp")
+        val delBatch = store.deleteBatch(listOf(goneItem))
+        assertEquals(0, delBatch.deletedRemote)
+        assertEquals(1, delBatch.removedLocal)
+        assertEquals(0, delBatch.failed)
+        assertTrue(store.state.value.items.isEmpty())
+
+        // CancellationException propagates cleanly out of uploadSources and deleteBatch.
+        var cancelledUpload = false
+        try {
+            store.uploadSources(listOf("c1", "c2")) { _, _ -> throw CancellationException("stop") }
+        } catch (_: CancellationException) {
+            cancelledUpload = true
+        }
+        assertTrue(cancelledUpload)
+        assertEquals(null, store.state.value.uploadingLabel)
+
+        val cItem = GhpicHistoryItem(path = "img/c.webp", name = "c.webp", url = "https://cdn/c", sha = "sha-c")
+        fakeApi.cancelDeletePaths = setOf("img/c.webp")
+        var cancelledDelete = false
+        try {
+            store.deleteBatch(listOf(cItem))
+        } catch (_: CancellationException) {
+            cancelledDelete = true
+        }
+        assertTrue(cancelledDelete)
+        assertEquals(null, store.state.value.batchDeletingLabel)
+    }
+
     private class FakeGhpicApi : GhpicApi {
         var remoteList: List<GhpicRemoteImage> = emptyList()
         var lastDeletedPath: String? = null
         var failDeletePaths: Set<String> = emptySet()
+        var notFoundDeletePaths: Set<String> = emptySet()
+        var cancelDeletePaths: Set<String> = emptySet()
+        var returnEmptyShaFor: Set<String> = emptySet()
 
         override suspend fun uploadImage(config: GhpicConfig, bytes: ByteArray, fileName: String): GhpicUploadResult {
             val existed = fileName.startsWith("dup")
             return GhpicUploadResult(
                 name = fileName,
                 path = "${config.normalizedDir}/$fileName",
-                sha = if (existed) "sha-dup" else "sha-new",
+                sha = when {
+                    fileName in returnEmptyShaFor -> ""
+                    existed -> "sha-dup"
+                    else -> "sha-new"
+                },
                 url = "https://cdn/${config.normalizedDir}/$fileName",
                 size = bytes.size.toLong(),
                 existed = existed,
@@ -269,6 +366,8 @@ class GhpicTest {
         override suspend fun listImages(config: GhpicConfig): List<GhpicRemoteImage> = remoteList
 
         override suspend fun deleteImage(config: GhpicConfig, path: String, sha: String) {
+            if (path in cancelDeletePaths) throw CancellationException("cancelled")
+            if (path in notFoundDeletePaths) throw GhpicApiException("not found", status = 404)
             if (path in failDeletePaths) throw IllegalStateException("boom")
             lastDeletedPath = path
         }

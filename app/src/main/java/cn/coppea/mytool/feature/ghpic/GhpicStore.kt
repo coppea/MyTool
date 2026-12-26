@@ -5,10 +5,14 @@ import cn.coppea.mytool.core.registry.FeatureId
 import cn.coppea.mytool.core.security.SecretStore
 import cn.coppea.mytool.core.security.SecureStorageUnavailable
 import cn.coppea.mytool.core.security.StoreCorrupt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -69,6 +73,7 @@ class GhpicStore(
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
     private val scoped = secretStore.scoped(FeatureId.GHPIC.key)
+    private val opsMutex = Mutex()
     private val _state = MutableStateFlow(GhpicUiState())
     val state: StateFlow<GhpicUiState> = _state.asStateFlow()
 
@@ -136,6 +141,9 @@ class GhpicStore(
         if (token.isBlank()) return Result.failure(IllegalArgumentException("请填写 GitHub Token"))
         if (owner.isBlank()) return Result.failure(IllegalArgumentException("请填写仓库用户名"))
         if (repo.isBlank()) return Result.failure(IllegalArgumentException("请填写仓库名称"))
+        GhpicUrls.validateUrlTemplate(rawUrlTpl)?.let {
+            return Result.failure(IllegalArgumentException(it))
+        }
 
         return try {
             scoped.writeAtomic(
@@ -148,6 +156,7 @@ class GhpicStore(
                     KEY_URL_TPL to urlTpl,
                 ),
             )
+            val prev = _state.value.config
             val next = GhpicConfig(
                 token = token,
                 owner = owner,
@@ -156,19 +165,49 @@ class GhpicStore(
                 dir = dir,
                 urlTpl = urlTpl,
             )
-            _state.update { it.copy(config = next, configError = null) }
+            val urlBaseChanged = prev.owner != next.owner ||
+                prev.repo != next.repo ||
+                prev.effectiveBranch != next.effectiveBranch ||
+                prev.effectiveUrlTpl != next.effectiveUrlTpl
+
+            var itemsToPersist: List<GhpicHistoryItem>? = null
+            _state.update { st ->
+                val updatedItems = if (urlBaseChanged && st.items.isNotEmpty()) {
+                    st.items.map { item ->
+                        if (item.path.isNotBlank()) item.copy(url = next.urlFor(item.path)) else item
+                    }
+                } else {
+                    st.items
+                }
+                itemsToPersist = if (urlBaseChanged && updatedItems !== st.items && st.historyError == null) {
+                    updatedItems
+                } else {
+                    null
+                }
+                st.copy(config = next, configError = null, items = updatedItems)
+            }
+            itemsToPersist?.let { refreshed ->
+                runCatching { historyStorage.saveItems(refreshed) }
+            }
             Result.success(next)
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    fun clearConfig(): Result<Unit> = try {
-        scoped.clear()
-        _state.update { it.copy(config = GhpicConfig(), configError = null) }
-        Result.success(Unit)
-    } catch (e: Exception) {
-        Result.failure(e)
+    fun clearConfig(): Result<Unit> {
+        if (!opsMutex.tryLock()) {
+            return Result.failure(IllegalStateException("当前有上传或删除任务进行中，请稍后再清空"))
+        }
+        return try {
+            scoped.clear()
+            _state.update { it.copy(config = GhpicConfig(), configError = null) }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            opsMutex.unlock()
+        }
     }
 
     fun setCompress(enabled: Boolean) {
@@ -181,29 +220,56 @@ class GhpicStore(
         _state.update { it.copy(copyFormat = format) }
     }
 
-    suspend fun uploadBatch(images: List<GhpicPreparedImage>): GhpicBatchSummary {
+    suspend fun <T> uploadSources(
+        sources: List<T>,
+        prepare: suspend (T, Boolean) -> GhpicPreparedImage,
+    ): GhpicBatchSummary {
         val cfg = _state.value.config
-        if (!cfg.isReady || images.isEmpty()) {
+        if (!cfg.isReady || sources.isEmpty()) {
             return GhpicBatchSummary(
                 uploaded = 0,
                 existed = 0,
-                failed = if (!cfg.isReady) images.size else 0,
+                failed = if (!cfg.isReady) sources.size else 0,
                 urls = emptyList(),
                 lastUrl = null,
                 lastError = if (!cfg.isReady) "请先配置图传仓库与 Token" else null,
+            )
+        }
+        if (!opsMutex.tryLock()) {
+            return GhpicBatchSummary(
+                uploaded = 0,
+                existed = 0,
+                failed = sources.size,
+                urls = emptyList(),
+                lastUrl = null,
+                lastError = "当前有其他操作正在进行",
             )
         }
 
         var uploaded = 0
         var existed = 0
         var failed = 0
-        val urls = ArrayList<String>(images.size)
+        val urls = ArrayList<String>(sources.size)
         var lastError: String? = null
 
         try {
-            for ((index, image) in images.withIndex()) {
+            val compress = _state.value.compress
+            for ((index, source) in sources.withIndex()) {
                 _state.update {
-                    it.copy(uploadingLabel = "${index + 1}/${images.size} · ${image.displayLabel}")
+                    it.copy(uploadingLabel = "准备 ${index + 1}/${sources.size}")
+                }
+                val image = try {
+                    prepare(source, compress)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failed++
+                    lastError = e.message ?: "读取图片失败"
+                    continue
+                }
+
+                _state.update {
+                    it.copy(uploadingLabel = "${index + 1}/${sources.size} · ${image.displayLabel}")
                 }
                 try {
                     val result = api.uploadImage(cfg, image.bytes, image.fileName)
@@ -219,6 +285,8 @@ class GhpicStore(
                         uploadedAt = clock(),
                     )
                     prependHistory(record)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     failed++
                     lastError = e.message ?: "上传失败"
@@ -226,25 +294,30 @@ class GhpicStore(
             }
         } finally {
             _state.update { it.copy(uploadingLabel = null) }
+            opsMutex.unlock()
         }
 
+        val uniqueUrls = urls.distinct()
         return GhpicBatchSummary(
             uploaded = uploaded,
             existed = existed,
             failed = failed,
-            urls = urls,
-            lastUrl = urls.lastOrNull(),
+            urls = uniqueUrls,
+            lastUrl = uniqueUrls.lastOrNull(),
             lastError = lastError,
         )
     }
+
+    suspend fun uploadBatch(images: List<GhpicPreparedImage>): GhpicBatchSummary =
+        uploadSources(images) { image, _ -> image }
 
     suspend fun syncFromRepo(): Result<GhpicSyncResult> {
         val cfg = _state.value.config
         if (!cfg.isReady) {
             return Result.failure(IllegalStateException("请先在图传设置中配置仓库与 Token"))
         }
-        if (_state.value.syncing) {
-            return Result.failure(IllegalStateException("正在同步中"))
+        if (!opsMutex.tryLock()) {
+            return Result.failure(IllegalStateException("当前有其他操作正在进行"))
         }
         _state.update { it.copy(syncing = true) }
         return try {
@@ -254,7 +327,7 @@ class GhpicStore(
                 cfg.urlFor(path)
             }
             if (_state.value.historyError == null) {
-                historyStorage.saveItems(merged)
+                persistHistory(merged)
             }
             _state.update {
                 it.copy(
@@ -263,31 +336,53 @@ class GhpicStore(
                 )
             }
             Result.success(GhpicSyncResult(total = remote.size, added = added))
+        } catch (e: CancellationException) {
+            _state.update { it.copy(syncing = false) }
+            throw e
         } catch (e: Exception) {
             _state.update { it.copy(syncing = false) }
             Result.failure(e)
+        } finally {
+            opsMutex.unlock()
         }
     }
 
     suspend fun delete(item: GhpicHistoryItem): Result<Boolean> {
         val cfg = _state.value.config
-        val deletedRemote = item.sha.isNotBlank()
+        if (!opsMutex.tryLock()) {
+            return Result.failure(IllegalStateException("当前有其他操作正在进行"))
+        }
+        _state.update { it.copy(deleting = true) }
+        var deletedRemote = item.sha.isNotBlank()
         return try {
             if (deletedRemote) {
                 if (!cfg.isReady) {
                     return Result.failure(IllegalStateException("请先配置图传仓库与 Token"))
                 }
-                api.deleteImage(cfg, item.path, item.sha)
+                try {
+                    api.deleteImage(cfg, item.path, item.sha)
+                } catch (e: GhpicApiException) {
+                    if (e.status == 404) {
+                        deletedRemote = false
+                    } else {
+                        throw e
+                    }
+                }
             }
             removeHistoryItem(item.path)
             Result.success(deletedRemote)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
+        } finally {
+            _state.update { it.copy(deleting = false) }
+            opsMutex.unlock()
         }
     }
 
     suspend fun deleteBatch(items: List<GhpicHistoryItem>): GhpicBatchDeleteSummary {
-        if (items.isEmpty() || _state.value.batchDeletingLabel != null) {
+        if (items.isEmpty() || !opsMutex.tryLock()) {
             return GhpicBatchDeleteSummary(0, 0, 0, null)
         }
         val cfg = _state.value.config
@@ -305,12 +400,22 @@ class GhpicStore(
                         if (!cfg.isReady) {
                             throw IllegalStateException("请先配置图传仓库与 Token")
                         }
-                        api.deleteImage(cfg, item.path, item.sha)
-                        deletedRemote++
+                        try {
+                            api.deleteImage(cfg, item.path, item.sha)
+                            deletedRemote++
+                        } catch (e: GhpicApiException) {
+                            if (e.status == 404) {
+                                removedLocal++
+                            } else {
+                                throw e
+                            }
+                        }
                     } else {
                         removedLocal++
                     }
                     removeHistoryItem(item.path)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     failed++
                     lastError = e.message ?: "删除失败"
@@ -318,6 +423,7 @@ class GhpicStore(
             }
         } finally {
             _state.update { it.copy(batchDeletingLabel = null) }
+            opsMutex.unlock()
         }
 
         return GhpicBatchDeleteSummary(
@@ -328,23 +434,35 @@ class GhpicStore(
         )
     }
 
-    private fun removeHistoryItem(path: String) {
+    private suspend fun removeHistoryItem(path: String) {
         val current = _state.value
         val next = current.items.filterNot { it.path == path }
-        if (current.historyError == null) {
-            historyStorage.saveItems(next)
-        }
         _state.update { it.copy(items = next) }
+        if (current.historyError == null) {
+            runCatching { persistHistory(next) }
+        }
     }
 
-    private fun prependHistory(record: GhpicHistoryItem) {
+    private suspend fun prependHistory(record: GhpicHistoryItem) {
         val current = _state.value
-        val next = (listOf(record) + current.items.filterNot { it.path == record.path })
-            .take(GhpicConfig.MAX_HISTORY)
-        if (current.historyError == null) {
-            runCatching { historyStorage.saveItems(next) }
+        val existing = current.items.firstOrNull { it.path == record.path }
+        val mergedRecord = if (record.sha.isBlank() && existing != null && existing.sha.isNotBlank()) {
+            record.copy(sha = existing.sha)
+        } else {
+            record
         }
+        val next = (listOf(mergedRecord) + current.items.filterNot { it.path == mergedRecord.path })
+            .take(GhpicConfig.MAX_HISTORY)
         _state.update { it.copy(items = next) }
+        if (current.historyError == null) {
+            runCatching { persistHistory(next) }
+        }
+    }
+
+    private suspend fun persistHistory(items: List<GhpicHistoryItem>) {
+        withContext(Dispatchers.IO) {
+            historyStorage.saveItems(items)
+        }
     }
 
     private companion object {

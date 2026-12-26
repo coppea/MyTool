@@ -128,6 +128,7 @@ data class GhpicUiState(
     val copyFormat: GhpicCopyFormat = GhpicCopyFormat.URL,
     val uploadingLabel: String? = null,
     val batchDeletingLabel: String? = null,
+    val deleting: Boolean = false,
     val syncing: Boolean = false,
 )
 
@@ -143,6 +144,18 @@ object GhpicUrls {
     private val CROSS_YEAR_DATE_FMT = DateTimeFormatter.ofPattern("yyyy/M/d", Locale.ROOT)
 
     fun normalizeDir(dir: String): String = dir.trim().trim('/')
+
+    fun validateUrlTemplate(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        if (!trimmed.startsWith("http://", ignoreCase = true) && !trimmed.startsWith("https://", ignoreCase = true)) {
+            return "加速链接模板需以 http:// 或 https:// 开头"
+        }
+        if (!trimmed.contains("{path}")) {
+            return "加速链接模板需包含 {path} 占位符"
+        }
+        return null
+    }
 
     fun encodePathSegment(seg: String): String =
         URLEncoder.encode(seg, "UTF-8").replace("+", "%20")
