@@ -1,12 +1,20 @@
 package cn.coppea.mytool.feature.surl
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,11 +25,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cn.coppea.mytool.core.ui.ClipboardHelper
 import cn.coppea.mytool.core.ui.MochiPalette
@@ -59,6 +73,9 @@ import ui.feice.mochi.list.MochiSwipeAction
 import ui.feice.mochi.list.MochiSwipeRow
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiCompactTitleScaffold
+import ui.feice.mochi.shape.MochiCapsule
+import ui.feice.mochi.shape.MochiRoundedRectangle
+import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
 
 @Composable
@@ -84,6 +101,7 @@ fun SurlScreen(
     var editFormError by remember { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<SurlLink?>(null) }
+    var expandedSlugs by remember { mutableStateOf(setOf<String>()) }
 
     LaunchedEffect(state.config.normalizedBase, state.config.apiToken) {
         if (state.config.isReady) {
@@ -152,7 +170,7 @@ fun SurlScreen(
                     MochiSearchBar(
                         query = query,
                         onQueryChange = { query = it },
-                        placeholder = "搜索短码、链接或备注",
+                        placeholder = "搜索备注、网址或短码",
                     )
                 }
             } else {
@@ -164,11 +182,12 @@ fun SurlScreen(
                 null
             },
         ) {
+            val cs = MochiTheme.colorScheme
             if (!state.config.isReady) {
                 MochiEmptyState(
                     title = state.configError ?: "尚未配置短链服务",
                     message = "在设置中填写服务地址与 API Token 后即可生成和管理短链。",
-                    icon = { MochiLucideIcon("link", size = 34.dp, tint = MochiTheme.colorScheme.primary) },
+                    icon = { MochiLucideIcon("link", size = 34.dp, tint = cs.primary) },
                     action = {
                         MochiButton(onClick = onOpenSettings) {
                             Text("前往设置")
@@ -179,9 +198,24 @@ fun SurlScreen(
                 return@MochiCompactTitleScaffold
             }
 
+            if (state.loaded && state.listError != null && state.items.isNotEmpty()) {
+                Text(
+                    text = "刷新失败（${state.listError}），以下为上次读取的结果。",
+                    style = MochiTheme.textStyles.footnote,
+                    color = MochiPalette.Amber.resolve(cs.isDark),
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
+            }
+
             MochiListSection(
                 header = if (state.items.isNotEmpty()) "历史记录（${filteredItems.size}）" else "历史记录",
-                footer = if (filteredItems.isNotEmpty()) "点击条目复制短链，左滑可编辑或删除。" else null,
+                footer = when {
+                    filteredItems.isNotEmpty() && state.nextCursor != null && query.isNotBlank() ->
+                        "当前仅搜索已加载的 ${state.items.size} 条记录"
+                    filteredItems.isNotEmpty() ->
+                        "点击复制短链，点 ⌄ 或长按展开完整网址，左滑编辑或删除。"
+                    else -> null
+                },
             ) {
                 when {
                     state.loading && state.items.isEmpty() -> {
@@ -208,11 +242,18 @@ fun SurlScreen(
                     }
 
                     else -> {
-                        val cs = MochiTheme.colorScheme
                         val blue = MochiPalette.Blue.resolve(cs.isDark)
                         val red = MochiPalette.Red.resolve(cs.isDark)
                         filteredItems.forEach { link ->
                             val shortUrl = state.config.shortUrlOf(link.slug)
+                            val isExpanded = link.slug in expandedSlugs
+                            val toggleExpand = {
+                                expandedSlugs = if (isExpanded) {
+                                    expandedSlugs - link.slug
+                                } else {
+                                    expandedSlugs + link.slug
+                                }
+                            }
                             val editAction = MochiSwipeAction(
                                 label = "编辑",
                                 color = blue,
@@ -232,22 +273,20 @@ fun SurlScreen(
                                 icon = { tint -> MochiLucideIcon("trash-2", size = 18.dp, tint = tint) },
                             )
                             MochiSwipeRow(actions = listOf(editAction, deleteAction)) {
-                                MochiListRow(
-                                    title = SurlVisuals.displayTitle(link),
-                                    subtitle = SurlVisuals.compactUrl(link.url),
-                                    trailing = {
-                                        MochiPill(
-                                            text = "/${link.slug}",
-                                            tint = cs.primary,
-                                            maxWidth = 128.dp,
-                                        )
-                                    },
-                                    onClick = {
+                                SurlLinkRow(
+                                    link = link,
+                                    expanded = isExpanded,
+                                    onCopyShort = {
                                         if (shortUrl.isNotBlank()) {
                                             clipboardHelper.copy("short_url", shortUrl)
                                             toast.show("已复制", subtitle = shortUrl)
                                         }
                                     },
+                                    onCopyOriginal = {
+                                        clipboardHelper.copy("original_url", link.url)
+                                        toast.show("已复制原链", subtitle = link.url)
+                                    },
+                                    onToggleExpand = toggleExpand,
                                 )
                             }
                         }
@@ -256,7 +295,14 @@ fun SurlScreen(
                             MochiListButton(
                                 text = if (state.loadingMore) "正在加载更多…" else "加载更多",
                                 centered = true,
-                                onClick = { scope.launch { store.loadMore() } },
+                                onClick = {
+                                    scope.launch {
+                                        store.loadMore()
+                                            .onFailure { err ->
+                                                toast.show("加载更多失败", subtitle = err.message)
+                                            }
+                                    }
+                                },
                             )
                         }
                     }
@@ -510,10 +556,152 @@ fun SurlScreen(
                 pendingDelete = null
                 scope.launch {
                     store.delete(slug)
-                        .onSuccess { toast.show("已删除 · $slug") }
+                        .onSuccess {
+                            expandedSlugs = expandedSlugs - slug
+                            toast.show("已删除 · $slug")
+                        }
                         .onFailure { err -> toast.show("删除失败", subtitle = err.message) }
                 }
             },
         ),
     )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SurlLinkRow(
+    link: SurlLink,
+    expanded: Boolean,
+    onCopyShort: () -> Unit,
+    onCopyOriginal: () -> Unit,
+    onToggleExpand: () -> Unit,
+) {
+    val cs = MochiTheme.colorScheme
+    val title = SurlVisuals.displayTitle(link)
+    val subtitle = SurlVisuals.displaySubtitle(link)
+    val timeLabel = SurlVisuals.formatRelativeTime(link.createdAt)
+    var isOverflowing by remember(link.slug, subtitle) { mutableStateOf(false) }
+    val canExpand = isOverflowing || expanded
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MochiDefaults.groupedContainer())
+            .animateContentSize()
+            .combinedClickable(
+                onClick = onCopyShort,
+                onLongClick = if (canExpand) onToggleExpand else null,
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = title,
+                    style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.Medium),
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (timeLabel.isNotEmpty()) {
+                    Text(
+                        text = timeLabel,
+                        style = MochiTheme.textStyles.footnote,
+                        color = cs.onSurfaceVariant.copy(alpha = 0.72f),
+                        maxLines = 1,
+                    )
+                }
+            }
+            MochiPill(
+                text = "/${link.slug}",
+                tint = cs.primary,
+                maxWidth = 116.dp,
+            )
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 24.dp),
+        ) {
+            if (expanded) {
+                Text(
+                    text = "完整原网址（点击下方可复制）",
+                    style = MochiTheme.textStyles.footnote,
+                    color = cs.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                BasicText(
+                    text = subtitle,
+                    style = MochiTheme.textStyles.footnote.copy(color = cs.onSurfaceVariant),
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                    onTextLayout = { layout ->
+                        val overflowed = layout.hasVisualOverflow || layout.isLineEllipsized(0)
+                        if (overflowed != isOverflowing) {
+                            isOverflowing = overflowed
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            if (canExpand) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(MochiCapsule)
+                        .background(
+                            if (expanded) {
+                                cs.onSurface.copy(alpha = if (cs.isDark) 0.14f else 0.08f)
+                            } else {
+                                Color.Transparent
+                            },
+                        )
+                        .clickable(onClick = onToggleExpand)
+                        .semantics { contentDescription = if (expanded) "收起网址" else "展开完整网址" },
+                ) {
+                    MochiLucideIcon(
+                        name = if (expanded) "chevron-up" else "chevron-down",
+                        size = 14.dp,
+                        tint = cs.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        if (expanded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .clip(MochiRoundedRectangle(10.dp))
+                    .background(cs.onSurface.copy(alpha = if (cs.isDark) 0.08f else 0.05f))
+                    .clickable(onClick = onCopyOriginal)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = link.url,
+                    style = MochiTheme.textStyles.footnote.copy(fontFamily = FontFamily.Monospace),
+                    color = cs.onSurface,
+                )
+            }
+        }
+    }
 }

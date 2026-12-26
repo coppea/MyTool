@@ -8,6 +8,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Base64
 
 class SurlConfigTest {
@@ -46,8 +48,14 @@ class SurlConfigTest {
             return link
         }
 
-        override suspend fun listShort(config: SurlConfig, limit: Int, cursor: String?): SurlListResponse =
-            SurlListResponse(items = items.toList(), nextCursor = null)
+        override suspend fun listShort(config: SurlConfig, limit: Int, cursor: String?): SurlListResponse {
+            if (cursor == "boom") {
+                throw SurlApiException("network error", status = 500)
+            }
+            return SurlListResponse(items = items.toList(), nextCursor = nextCursor)
+        }
+
+        var nextCursor: String? = null
 
         override suspend fun updateShort(config: SurlConfig, slug: String, url: String, note: String): SurlLink {
             if (!supportUpdate) {
@@ -207,5 +215,51 @@ class SurlConfigTest {
         assertEquals("itdog.cn/ping", SurlVisuals.compactUrl("https://www.itdog.cn/ping/"))
         assertEquals("youtube.com/watch?v=123", SurlVisuals.compactUrl("https://www.youtube.com/watch?v=123"))
         assertEquals("example.com/a/b", SurlVisuals.compactUrl("http://example.com/a/b"))
+    }
+
+    @Test
+    fun visualsFormatDeduplicatedSubtitleAndRelativeTime() {
+        val withNote = SurlLink(slug = "s1", url = "https://www.github.com/feice11/mochi-compose", note = "Mochi")
+        val noNotePath = SurlLink(slug = "s2", url = "https://www.github.com/feice11/mochi-compose", note = "")
+        val noNoteRoot = SurlLink(slug = "s3", url = "https://coppea.cn/", note = "")
+        val invalid = SurlLink(slug = "s4", url = "not a url", note = "")
+
+        assertEquals("github.com/feice11/mochi-compose", SurlVisuals.displaySubtitle(withNote))
+        assertEquals("/feice11/mochi-compose", SurlVisuals.displaySubtitle(noNotePath))
+        assertEquals("coppea.cn", SurlVisuals.displaySubtitle(noNoteRoot))
+        assertEquals("not a url", SurlVisuals.displaySubtitle(invalid))
+
+        val zone = ZoneId.of("Asia/Shanghai")
+        val now = Instant.parse("2026-12-26T03:00:00Z").toEpochMilli()
+        assertEquals("", SurlVisuals.formatRelativeTime(0L, now, zone))
+        assertEquals("", SurlVisuals.formatRelativeTime(-5L, now, zone))
+        assertEquals("刚刚", SurlVisuals.formatRelativeTime(now - 60_000L, now, zone))
+        assertEquals("15分钟前", SurlVisuals.formatRelativeTime(now - 15 * 60_000L, now, zone))
+        assertEquals("3小时前", SurlVisuals.formatRelativeTime(now - 3 * 3600_000L, now, zone))
+        assertEquals("2天前", SurlVisuals.formatRelativeTime(now - 2 * 86_400_000L, now, zone))
+        assertEquals("12/10", SurlVisuals.formatRelativeTime(Instant.parse("2026-12-10T03:00:00Z").toEpochMilli(), now, zone))
+        assertEquals("25/12/19", SurlVisuals.formatRelativeTime(Instant.parse("2025-12-19T03:00:00Z").toEpochMilli(), now, zone))
+    }
+
+    @Test
+    fun storeLoadMoreReturnsFailureWithoutDroppingExistingItems() = runTest {
+        val secrets = EncryptingSecretStore(TestCrypto(), MemoryBackend())
+        val api = FakeSurlApi()
+        val store = SurlStore(secrets, api)
+        assertTrue(store.saveConfig("https://example.com", "secret-token").isSuccess)
+
+        val existing = SurlLink(slug = "keep1", url = "https://example.com/1", note = "保留")
+        api.items.add(existing)
+        api.nextCursor = "boom"
+
+        store.refresh()
+        assertEquals(listOf(existing), store.state.value.items)
+        assertEquals("boom", store.state.value.nextCursor)
+
+        val more = store.loadMore()
+        assertTrue(more.isFailure)
+        assertFalse(store.state.value.loadingMore)
+        assertEquals(listOf(existing), store.state.value.items)
+        assertEquals("boom", store.state.value.nextCursor)
     }
 }
