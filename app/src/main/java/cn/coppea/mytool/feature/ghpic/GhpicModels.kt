@@ -3,7 +3,32 @@ package cn.coppea.mytool.feature.ghpic
 import kotlinx.serialization.Serializable
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+enum class GhpicCopyFormat(
+    val wire: String,
+    val label: String,
+) {
+    URL("url", "直链"),
+    MARKDOWN("markdown", "Markdown"),
+    ;
+
+    fun format(url: String): String = when (this) {
+        URL -> url
+        MARKDOWN -> "![]($url)"
+    }
+
+    fun formatAll(urls: List<String>): String =
+        urls.filter { it.isNotBlank() }.joinToString("\n") { format(it) }
+
+    companion object {
+        fun fromWire(raw: String?): GhpicCopyFormat =
+            entries.firstOrNull { it.wire.equals(raw?.trim(), ignoreCase = true) } ?: URL
+    }
+}
 
 data class GhpicConfig(
     val token: String = "",
@@ -82,7 +107,15 @@ data class GhpicBatchSummary(
     val uploaded: Int,
     val existed: Int,
     val failed: Int,
-    val lastUrl: String?,
+    val urls: List<String> = emptyList(),
+    val lastUrl: String? = urls.lastOrNull(),
+    val lastError: String?,
+)
+
+data class GhpicBatchDeleteSummary(
+    val deletedRemote: Int,
+    val removedLocal: Int,
+    val failed: Int,
     val lastError: String?,
 )
 
@@ -92,7 +125,9 @@ data class GhpicUiState(
     val items: List<GhpicHistoryItem> = emptyList(),
     val historyError: String? = null,
     val compress: Boolean = true,
+    val copyFormat: GhpicCopyFormat = GhpicCopyFormat.URL,
     val uploadingLabel: String? = null,
+    val batchDeletingLabel: String? = null,
     val syncing: Boolean = false,
 )
 
@@ -104,6 +139,8 @@ class GhpicApiException(
 object GhpicUrls {
     private val EXT_REGEX = Regex("\\.([a-z0-9]{1,5})$", RegexOption.IGNORE_CASE)
     private val IMAGE_EXT_REGEX = Regex("\\.(png|jpe?g|webp|gif|svg|avif|bmp)$", RegexOption.IGNORE_CASE)
+    private val SAME_YEAR_DATE_FMT = DateTimeFormatter.ofPattern("M月d日", Locale.ROOT)
+    private val CROSS_YEAR_DATE_FMT = DateTimeFormatter.ofPattern("yyyy/M/d", Locale.ROOT)
 
     fun normalizeDir(dir: String): String = dir.trim().trim('/')
 
@@ -221,6 +258,36 @@ object GhpicUrls {
 
         val added = merged.count { it.path !in localPaths }
         return merged to added
+    }
+
+    fun extensionOf(name: String): String =
+        EXT_REGEX.find(name.trim())?.groupValues?.get(1)?.uppercase(Locale.ROOT).orEmpty()
+
+    fun isGif(name: String): Boolean = extensionOf(name) == "GIF"
+
+    fun formatUploadDate(
+        epochMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): String {
+        if (epochMs <= 0L) return ""
+        val created = Instant.ofEpochMilli(epochMs).atZone(zoneId)
+        val now = Instant.ofEpochMilli(nowMs).atZone(zoneId)
+        val fmt = if (created.year == now.year) SAME_YEAR_DATE_FMT else CROSS_YEAR_DATE_FMT
+        return created.format(fmt)
+    }
+
+    fun formatLightboxMeta(
+        item: GhpicHistoryItem,
+        nowMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): String {
+        val parts = listOf(
+            formatUploadDate(item.uploadedAt, nowMs, zoneId),
+            formatBytes(item.size),
+            extensionOf(item.name),
+        ).filter { it.isNotBlank() }
+        return parts.joinToString(" · ").ifBlank { item.name }
     }
 
     fun formatBytes(bytes: Long): String = when {

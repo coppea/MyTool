@@ -13,6 +13,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import cn.coppea.mytool.core.ui.FeatureSettingsScaffold
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
 import ui.feice.mochi.basic.MochiBarButton
 import ui.feice.mochi.basic.MochiDialog
 import ui.feice.mochi.basic.MochiDialogAction
@@ -21,6 +22,7 @@ import ui.feice.mochi.basic.MochiListTextFieldRow
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.list.MochiListButton
+import ui.feice.mochi.list.MochiListPickerRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.theme.MochiTheme
@@ -127,6 +129,20 @@ fun GhpicSettingsScreen(
                 onValueChange = { urlTplInput = it },
                 placeholder = GhpicConfig.DEFAULT_URL_TEMPLATE,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            )
+        }
+
+        MochiListSection(
+            header = "上传偏好",
+            footer = "上传完成后自动按所选格式复制链接；多张上传按换行拼接。",
+        ) {
+            MochiListPickerRow(
+                title = "上传后默认复制",
+                options = GhpicCopyFormat.entries.map { it.label }.toImmutableList(),
+                selectedIndex = GhpicCopyFormat.entries.indexOf(state.copyFormat).coerceAtLeast(0),
+                onSelect = { idx ->
+                    store.setCopyFormat(GhpicCopyFormat.entries.getOrElse(idx) { GhpicCopyFormat.URL })
+                },
             )
         }
 

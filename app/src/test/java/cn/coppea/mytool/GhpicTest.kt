@@ -6,6 +6,7 @@ import cn.coppea.mytool.core.security.SecretCrypto
 import cn.coppea.mytool.feature.ghpic.GhpicApi
 import cn.coppea.mytool.feature.ghpic.GhpicClient
 import cn.coppea.mytool.feature.ghpic.GhpicConfig
+import cn.coppea.mytool.feature.ghpic.GhpicCopyFormat
 import cn.coppea.mytool.feature.ghpic.GhpicHistoryItem
 import cn.coppea.mytool.feature.ghpic.GhpicHistoryStorage
 import cn.coppea.mytool.feature.ghpic.GhpicPreparedImage
@@ -18,6 +19,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Base64
 
 class GhpicTest {
@@ -139,9 +142,17 @@ class GhpicTest {
         assertEquals(1, summary.uploaded)
         assertEquals(1, summary.existed)
         assertEquals(0, summary.failed)
+        assertEquals(listOf("https://cdn/img/a.webp", "https://cdn/img/dup.webp"), summary.urls)
         assertEquals("https://cdn/img/dup.webp", summary.lastUrl)
         assertEquals(2, store.state.value.items.size)
         assertEquals("dup.webp", store.state.value.items.first().name)
+
+        // Default copy format persistence & reload
+        assertEquals(GhpicCopyFormat.URL, store.state.value.copyFormat)
+        store.setCopyFormat(GhpicCopyFormat.MARKDOWN)
+        assertEquals(GhpicCopyFormat.MARKDOWN, store.state.value.copyFormat)
+        store.reloadAll()
+        assertEquals(GhpicCopyFormat.MARKDOWN, store.state.value.copyFormat)
 
         fakeApi.remoteList = listOf(
             GhpicRemoteImage("synced.png", "img/synced.png", "sha-sync", 99L),
@@ -164,13 +175,84 @@ class GhpicTest {
         assertFalse(store.delete(localOnly).getOrThrow())
         assertEquals(null, fakeApi.lastDeletedPath)
 
+        // Batch delete handles mixed remote, local-only, and partial remote failure
+        val localItem2 = GhpicHistoryItem(path = "img/local-only.png", name = "local-only.png", url = "https://cdn/l", sha = "")
+        val failItem = GhpicHistoryItem(path = "img/fail.png", name = "fail.png", url = "https://cdn/f", sha = "sha-fail")
+        fakeStorage.saveItems(store.state.value.items + localItem2 + failItem)
+        store.reloadAll()
+        fakeApi.failDeletePaths = setOf("img/fail.png")
+        val aItem = store.state.value.items.first { it.name == "a.webp" }
+        val batchRes = store.deleteBatch(listOf(aItem, localItem2, failItem))
+        assertEquals(1, batchRes.deletedRemote)
+        assertEquals(1, batchRes.removedLocal)
+        assertEquals(1, batchRes.failed)
+        assertTrue(batchRes.lastError?.contains("boom") == true)
+        assertFalse(store.state.value.items.any { it.path == "img/a.webp" })
+        assertFalse(store.state.value.items.any { it.path == "img/local-only.png" })
+        assertTrue(store.state.value.items.any { it.path == "img/fail.png" })
+        assertTrue(fakeStorage.loadItems().any { it.path == "img/fail.png" })
+        assertFalse(fakeStorage.loadItems().any { it.path == "img/a.webp" })
+
         assertTrue(store.clearConfig().isSuccess)
         assertFalse(store.state.value.config.isReady)
+    }
+
+    @Test
+    fun copyFormatAndLightboxMetadataFormatCorrectly() {
+        assertEquals(GhpicCopyFormat.URL, GhpicCopyFormat.fromWire(null))
+        assertEquals(GhpicCopyFormat.URL, GhpicCopyFormat.fromWire("unknown"))
+        assertEquals(GhpicCopyFormat.MARKDOWN, GhpicCopyFormat.fromWire("MARKDOWN"))
+
+        val urls = listOf("https://cdn/a.webp", " ", "https://cdn/b.png")
+        assertEquals("https://cdn/a.webp\nhttps://cdn/b.png", GhpicCopyFormat.URL.formatAll(urls))
+        assertEquals("![](https://cdn/a.webp)\n![](https://cdn/b.png)", GhpicCopyFormat.MARKDOWN.formatAll(urls))
+
+        assertEquals("WEBP", GhpicUrls.extensionOf("abc123.webp"))
+        assertEquals("", GhpicUrls.extensionOf("noext"))
+        assertTrue(GhpicUrls.isGif("anim.GIF"))
+        assertFalse(GhpicUrls.isGif("pic.png"))
+
+        val zone = ZoneId.of("Asia/Shanghai")
+        val nowMs = Instant.parse("2026-12-26T04:00:00Z").toEpochMilli()
+        val sameYearMs = Instant.parse("2026-12-19T04:00:00Z").toEpochMilli()
+        val prevYearMs = Instant.parse("2025-11-05T04:00:00Z").toEpochMilli()
+
+        assertEquals("", GhpicUrls.formatUploadDate(0L, nowMs, zone))
+        assertEquals("12月19日", GhpicUrls.formatUploadDate(sameYearMs, nowMs, zone))
+        assertEquals("2025/11/5", GhpicUrls.formatUploadDate(prevYearMs, nowMs, zone))
+
+        val fullItem = GhpicHistoryItem(
+            path = "app/a.webp",
+            name = "a.webp",
+            url = "https://cdn/app/a.webp",
+            size = 1024L * 2,
+            uploadedAt = sameYearMs,
+        )
+        assertEquals("12月19日 · 2.0 KB · WEBP", GhpicUrls.formatLightboxMeta(fullItem, nowMs, zone))
+
+        val remoteOnlyItem = GhpicHistoryItem(
+            path = "app/b.png",
+            name = "b.png",
+            url = "https://cdn/app/b.png",
+            size = 512L,
+            uploadedAt = 0L,
+        )
+        assertEquals("512 B · PNG", GhpicUrls.formatLightboxMeta(remoteOnlyItem, nowMs, zone))
+
+        val fallbackItem = GhpicHistoryItem(
+            path = "app/blob",
+            name = "blob",
+            url = "https://cdn/app/blob",
+            size = 0L,
+            uploadedAt = 0L,
+        )
+        assertEquals("blob", GhpicUrls.formatLightboxMeta(fallbackItem, nowMs, zone))
     }
 
     private class FakeGhpicApi : GhpicApi {
         var remoteList: List<GhpicRemoteImage> = emptyList()
         var lastDeletedPath: String? = null
+        var failDeletePaths: Set<String> = emptySet()
 
         override suspend fun uploadImage(config: GhpicConfig, bytes: ByteArray, fileName: String): GhpicUploadResult {
             val existed = fileName.startsWith("dup")
@@ -187,6 +269,7 @@ class GhpicTest {
         override suspend fun listImages(config: GhpicConfig): List<GhpicRemoteImage> = remoteList
 
         override suspend fun deleteImage(config: GhpicConfig, path: String, sha: String) {
+            if (path in failDeletePaths) throw IllegalStateException("boom")
             lastDeletedPath = path
         }
     }
@@ -194,10 +277,13 @@ class GhpicTest {
     private class FakeGhpicHistoryStorage : GhpicHistoryStorage {
         private var items: List<GhpicHistoryItem> = emptyList()
         private var compress: Boolean = true
+        private var copyFormat: GhpicCopyFormat = GhpicCopyFormat.URL
         override fun loadItems(): List<GhpicHistoryItem> = items
         override fun saveItems(items: List<GhpicHistoryItem>) { this.items = items }
         override fun getCompress(): Boolean = compress
         override fun setCompress(value: Boolean) { compress = value }
+        override fun getCopyFormat(): GhpicCopyFormat = copyFormat
+        override fun setCopyFormat(value: GhpicCopyFormat) { copyFormat = value }
     }
 
     private fun createTestSecretStore(): EncryptingSecretStore {
