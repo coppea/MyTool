@@ -123,6 +123,8 @@ data class BiliUiState(
     val submitError: String? = null,
     val tasks: List<BiliTask> = emptyList(),
     val checking: Boolean = false,
+    val sessdataExpired: Boolean = false,
+    val checkingLogin: Boolean = false,
     val lastSyncAt: Long = 0L,
     val detailKey: String? = null,
     val detailLoading: Boolean = false,
@@ -207,6 +209,8 @@ class BiliStore(
                     config = next,
                     configError = null,
                     submitError = null,
+                    sessdataExpired = false,
+                    checkingLogin = false,
                 )
             }
             Result.success(next)
@@ -223,6 +227,8 @@ class BiliStore(
                 configError = null,
                 submitError = null,
                 skipAiSubtitle = false,
+                sessdataExpired = false,
+                checkingLogin = false,
             )
         }
         Result.success(Unit)
@@ -365,6 +371,12 @@ class BiliStore(
 
         val result = outcome.result
         if (result != null) {
+            if (!result.cached) {
+                when {
+                    result.subtitleStatus == "expired" -> _state.update { it.copy(sessdataExpired = true) }
+                    result.source == "subtitle" -> _state.update { it.copy(sessdataExpired = false) }
+                }
+            }
             storage.saveResult(result)
             upsertTask(
                 BiliTask(
@@ -414,11 +426,11 @@ class BiliStore(
         _state.update { it.copy(checking = true) }
         val now = nowMs()
         return try {
-            val items = api.fetchStatus(current.config, pending).getOrElse { err ->
+            val resp = api.fetchStatus(current.config, pending).getOrElse { err ->
                 return Result.failure(err)
             }
-            val feedback = applyStatusItems(items, now)
-            _state.update { it.copy(lastSyncAt = now) }
+            val feedback = applyStatusItems(resp.items, now)
+            _state.update { it.copy(lastSyncAt = now, sessdataExpired = resp.sessdataExpired) }
             Result.success(feedback)
         } finally {
             _state.update { it.copy(checking = false) }
@@ -436,12 +448,37 @@ class BiliStore(
         _state.update { it.copy(checking = true) }
         val now = nowMs()
         return try {
-            val items = api.fetchStatus(current.config, listOf(targetTask)).getOrElse { err ->
+            val resp = api.fetchStatus(current.config, listOf(targetTask)).getOrElse { err ->
                 return Result.failure(err)
             }
-            Result.success(applyStatusItems(items, now))
+            val feedback = applyStatusItems(resp.items, now)
+            _state.update { it.copy(sessdataExpired = resp.sessdataExpired) }
+            Result.success(feedback)
         } finally {
             _state.update { it.copy(checking = false) }
+        }
+    }
+
+    suspend fun checkBackendLogin(): Result<BiliLoginCheck> {
+        val current = _state.value
+        if (!current.config.isReady) {
+            return Result.failure(IllegalStateException("请先配置总结服务地址和 API Token"))
+        }
+        if (current.checkingLogin) {
+            return Result.failure(IllegalStateException("正在检测登录态"))
+        }
+        _state.update { it.copy(checkingLogin = true) }
+        return try {
+            val res = api.checkBackendLogin(current.config).getOrElse { err ->
+                return Result.failure(err)
+            }
+            when {
+                res.ok || !res.configured -> _state.update { it.copy(sessdataExpired = false) }
+                res.configured && !res.ok && res.expired -> _state.update { it.copy(sessdataExpired = true) }
+            }
+            Result.success(res)
+        } finally {
+            _state.update { it.copy(checkingLogin = false) }
         }
     }
 

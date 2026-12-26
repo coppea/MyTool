@@ -1,6 +1,9 @@
 package cn.coppea.mytool.feature.bili
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,9 +20,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -46,6 +51,7 @@ import ui.feice.mochi.list.mochiListSection
 import ui.feice.mochi.list.rows
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiLazyCompactTitleScaffold
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiTheme
 
 @Composable
@@ -238,6 +244,62 @@ fun BiliScreen(
                         style = MochiTheme.textStyles.footnote,
                         color = cs.error,
                     )
+                }
+            }
+        }
+
+        if (state.sessdataExpired) {
+            item(key = "notice-sessdata-expired") {
+                val red = MochiPalette.Red.resolve(cs.isDark)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MochiRoundedRectangle(14.dp))
+                        .background(red.copy(alpha = if (cs.isDark) 0.16f else 0.11f))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "后端 B 站 SESSDATA 已过期，新任务将改用语音识别，请更新环境变量。",
+                            style = MochiTheme.textStyles.footnote,
+                            color = red,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (state.checkingLogin) {
+                            MochiActivityIndicator(size = 16.dp, color = red)
+                        } else {
+                            Text(
+                                text = "重新检测",
+                                style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
+                                color = red,
+                                modifier = Modifier.clickable {
+                                    scope.launch {
+                                        store.checkBackendLogin()
+                                            .onSuccess { res ->
+                                                val msg = when {
+                                                    res.ok -> if (res.name.isNotBlank()) {
+                                                        "SESSDATA 有效（${res.name}）"
+                                                    } else {
+                                                        "SESSDATA 有效"
+                                                    }
+                                                    !res.configured -> "后端未配置 BILI_SESSDATA"
+                                                    res.expired -> "SESSDATA 仍已过期"
+                                                    else -> "未能确认登录态：${res.reason.ifBlank { "请稍后重试" }}"
+                                                }
+                                                toast.show(msg)
+                                            }
+                                            .onFailure { err ->
+                                                toast.show("检测失败", subtitle = err.message)
+                                            }
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }

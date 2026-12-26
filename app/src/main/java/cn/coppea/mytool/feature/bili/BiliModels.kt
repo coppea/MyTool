@@ -102,6 +102,19 @@ data class BiliStatusItem(
     val error: String = "",
 )
 
+data class BiliStatusResponse(
+    val items: List<BiliStatusItem>,
+    val sessdataExpired: Boolean = false,
+)
+
+data class BiliLoginCheck(
+    val ok: Boolean,
+    val configured: Boolean = true,
+    val expired: Boolean = false,
+    val name: String = "",
+    val reason: String = "",
+)
+
 object BiliRefs {
     const val MISSING_GRACE_MS = 2 * 60 * 1000L
     const val FOREGROUND_SYNC_GAP_MS = 60 * 1000L

@@ -8,11 +8,13 @@ import cn.coppea.mytool.feature.bili.BiliClient
 import cn.coppea.mytool.feature.bili.BiliConfig
 import cn.coppea.mytool.feature.bili.BiliInlineSpan
 import cn.coppea.mytool.feature.bili.BiliLocalStorage
+import cn.coppea.mytool.feature.bili.BiliLoginCheck
 import cn.coppea.mytool.feature.bili.BiliMarkdown
 import cn.coppea.mytool.feature.bili.BiliMdBlock
 import cn.coppea.mytool.feature.bili.BiliRef
 import cn.coppea.mytool.feature.bili.BiliRefs
 import cn.coppea.mytool.feature.bili.BiliStatusItem
+import cn.coppea.mytool.feature.bili.BiliStatusResponse
 import cn.coppea.mytool.feature.bili.BiliStore
 import cn.coppea.mytool.feature.bili.BiliSubmitOutcome
 import cn.coppea.mytool.feature.bili.BiliSummaryResult
@@ -348,7 +350,7 @@ class BiliTest {
 
         // Within 2-minute grace window, remote "missing" is ignored
         api.nextStatus = Result.success(
-            listOf(BiliStatusItem("BV1TestDemo1", 1, BiliTaskState.MISSING)),
+            BiliStatusResponse(listOf(BiliStatusItem("BV1TestDemo1", 1, BiliTaskState.MISSING))),
         )
         clock += 60_000L
         assertFalse(store.refreshStatus().getOrThrow().changed)
@@ -633,7 +635,9 @@ class BiliTest {
 
         val targetBv = "BV1Item00055"
         api.nextStatus = Result.success(
-            listOf(BiliStatusItem(targetBv, 1, BiliTaskState.SUMMARY_READY, title = "视频 55", imaOk = true)),
+            BiliStatusResponse(
+                listOf(BiliStatusItem(targetBv, 1, BiliTaskState.SUMMARY_READY, title = "视频 55", imaOk = true)),
+            ),
         )
         val fb = store.refreshTaskStatus(targetBv, 1).getOrThrow()
         assertEquals(listOf(targetBv), api.lastStatusTasks.map { it.bv })
@@ -672,7 +676,9 @@ class BiliTest {
         // Within 60s throttle window, next foreground MUST retry because previous attempt failed
         clock += 5_000L
         api.nextStatus = Result.success(
-            listOf(BiliStatusItem("BV1FreshTest", 1, BiliTaskState.SUMMARY_READY, title = "好了")),
+            BiliStatusResponse(
+                listOf(BiliStatusItem("BV1FreshTest", 1, BiliTaskState.SUMMARY_READY, title = "好了")),
+            ),
         )
         store.onForeground(this)
         testScheduler.advanceUntilIdle()
@@ -681,12 +687,157 @@ class BiliTest {
         assertEquals(BiliTaskState.SUMMARY_READY, store.state.value.tasks.first().state)
     }
 
+    @Test
+    fun sseParserMarksExpiredFromUsageFlagWithoutStageEvent() {
+        val raw = buildString {
+            append("data: {\"type\":\"tool_result\",\"name\":\"命中总结\"}\n\n")
+            append("data: {\"type\":\"ai_response\",\"content\":\"# 标题\\n正文\"}\n\n")
+            append("data: {\"type\":\"usage\",\"source\":\"asr\",\"sessdata_expired\":true}\n\n")
+            append("data: [DONE]\n\n")
+        }
+        val events = BiliClient.parseSseEvents(raw)
+        val result = BiliClient.buildResultFromEvents(events, "BV1Expired01", 1, nowMs = 100L)
+        assertEquals("expired", result.subtitleStatus)
+    }
+
+    @Test
+    fun parseAsyncCachedResultMapsSessdataExpired() {
+        val expiredObj = Json.parseToJsonElement(
+            """
+            {
+              "accepted": true,
+              "bv": "BV1Expired02",
+              "p": 1,
+              "summary": "正文",
+              "sessdata_expired": true
+            }
+            """.trimIndent(),
+        ).jsonObject
+        assertEquals(
+            "expired",
+            BiliClient.parseAsyncCachedResult(expiredObj, "BV1Fallback1", 1, nowMs = 10L).subtitleStatus,
+        )
+
+        val falseObj = Json.parseToJsonElement(
+            """
+            {
+              "accepted": true,
+              "bv": "BV1Expired03",
+              "p": 1,
+              "summary": "正文",
+              "sessdata_expired": false
+            }
+            """.trimIndent(),
+        ).jsonObject
+        assertEquals(
+            "",
+            BiliClient.parseAsyncCachedResult(falseObj, "BV1Fallback1", 1, nowMs = 10L).subtitleStatus,
+        )
+
+        val omittedObj = Json.parseToJsonElement(
+            """
+            {
+              "accepted": true,
+              "bv": "BV1Expired04",
+              "p": 1,
+              "summary": "正文"
+            }
+            """.trimIndent(),
+        ).jsonObject
+        assertEquals(
+            "",
+            BiliClient.parseAsyncCachedResult(omittedObj, "BV1Fallback1", 1, nowMs = 10L).subtitleStatus,
+        )
+    }
+
+    @Test
+    fun refreshStatusSyncsSessdataExpiredAndConfigChangesResetIt() = runTest {
+        val secretStore = EncryptingSecretStore(FakeCrypto(), FakeBackend())
+        val storage = FakeLocalStorage()
+        storage.saveTasks(listOf(BiliTask("BV1ExpTask1", 1, state = BiliTaskState.RUNNING, at = 1_000L)))
+        val api = FakeBiliApi()
+        val store = BiliStore(secretStore, api, storage, nowMs = { 5_000L }, backgroundScope = backgroundScope)
+        store.saveConfig("https://bili.example.com", "tok")
+
+        api.nextStatus = Result.success(
+            BiliStatusResponse(
+                items = listOf(BiliStatusItem("BV1ExpTask1", 1, BiliTaskState.SUMMARY_READY, title = "完成")),
+                sessdataExpired = true,
+            ),
+        )
+        store.refreshStatus().getOrThrow()
+        assertTrue(store.state.value.sessdataExpired)
+
+        api.nextStatus = Result.success(
+            BiliStatusResponse(
+                items = listOf(BiliStatusItem("BV1ExpTask1", 1, BiliTaskState.SUMMARY_READY, title = "完成")),
+                sessdataExpired = false,
+            ),
+        )
+        store.refreshStatus(force = true).getOrThrow()
+        assertFalse(store.state.value.sessdataExpired)
+
+        api.nextStatus = Result.success(
+            BiliStatusResponse(
+                items = listOf(BiliStatusItem("BV1ExpTask1", 1, BiliTaskState.SUMMARY_READY, title = "完成")),
+                sessdataExpired = true,
+            ),
+        )
+        store.refreshStatus(force = true).getOrThrow()
+        assertTrue(store.state.value.sessdataExpired)
+
+        store.saveConfig("https://bili2.example.com", "tok2")
+        assertFalse(store.state.value.sessdataExpired)
+
+        store.refreshStatus(force = true).getOrThrow()
+        assertTrue(store.state.value.sessdataExpired)
+
+        store.clearConfig()
+        assertFalse(store.state.value.sessdataExpired)
+    }
+
+    @Test
+    fun checkBackendLoginHandlesAllFourOutcomes() = runTest {
+        val secretStore = EncryptingSecretStore(FakeCrypto(), FakeBackend())
+        val storage = FakeLocalStorage()
+        val api = FakeBiliApi()
+        val store = BiliStore(secretStore, api, storage, nowMs = { 5_000L }, backgroundScope = backgroundScope)
+        store.saveConfig("https://bili.example.com", "tok")
+
+        // 1. Expired -> true
+        api.nextLoginCheck = Result.success(BiliLoginCheck(ok = false, configured = true, expired = true, reason = "code=-101"))
+        val expiredRes = store.checkBackendLogin().getOrThrow()
+        assertTrue(expiredRes.expired)
+        assertTrue(store.state.value.sessdataExpired)
+
+        // 2. Unconfirmed (e.g. 412 / network) -> preserves existing sessdataExpired=true
+        api.nextLoginCheck = Result.success(BiliLoginCheck(ok = false, configured = true, expired = false, reason = "HTTP 412"))
+        store.checkBackendLogin().getOrThrow()
+        assertTrue(store.state.value.sessdataExpired)
+
+        // 3. Valid -> false
+        api.nextLoginCheck = Result.success(BiliLoginCheck(ok = true, configured = true, expired = false, name = "小号"))
+        store.checkBackendLogin().getOrThrow()
+        assertFalse(store.state.value.sessdataExpired)
+
+        // 4. Expired again, then unconfigured -> false
+        api.nextLoginCheck = Result.success(BiliLoginCheck(ok = false, configured = true, expired = true))
+        store.checkBackendLogin().getOrThrow()
+        assertTrue(store.state.value.sessdataExpired)
+
+        api.nextLoginCheck = Result.success(BiliLoginCheck(ok = false, configured = false, expired = false))
+        store.checkBackendLogin().getOrThrow()
+        assertFalse(store.state.value.sessdataExpired)
+        assertFalse(store.state.value.checkingLogin)
+    }
+
     // ---------- Fakes ----------
 
     private class FakeBiliApi : BiliApi {
         var nextShort: Result<BiliRef> = Result.success(BiliRef("BV1TestDemo1", 1))
         var nextSubmit: Result<BiliSubmitOutcome> = Result.failure(IllegalStateException("unset"))
-        var nextStatus: Result<List<BiliStatusItem>> = Result.success(emptyList())
+        var nextStatus: Result<BiliStatusResponse> = Result.success(BiliStatusResponse(emptyList()))
+        var nextLoginCheck: Result<BiliLoginCheck> = Result.success(BiliLoginCheck(ok = true))
         var submitCalls = 0
         var statusCalls = 0
         var lastStatusTasks: List<BiliTask> = emptyList()
@@ -720,11 +871,13 @@ class BiliTest {
         override suspend fun fetchStatus(
             config: BiliConfig,
             tasks: List<BiliTask>,
-        ): Result<List<BiliStatusItem>> {
+        ): Result<BiliStatusResponse> {
             statusCalls++
             lastStatusTasks = tasks
             return nextStatus
         }
+
+        override suspend fun checkBackendLogin(config: BiliConfig): Result<BiliLoginCheck> = nextLoginCheck
     }
 
     private class FakeLocalStorage : BiliLocalStorage {

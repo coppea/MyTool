@@ -5,7 +5,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.launch
 import cn.coppea.mytool.core.navigation.AppRoute
 import cn.coppea.mytool.core.registry.FeatureId
 import cn.coppea.mytool.core.registry.FeatureRegistry
@@ -190,6 +192,7 @@ fun MyToolsApp(container: AppContainer) {
                         null -> UnavailableRouteScreen(backTitle = backTitle)
                         FeatureId.BILI -> {
                             val state by container.biliStore.state.collectAsState()
+                            val scope = rememberCoroutineScope()
                             BaseTokenSettingsScreen(
                                 title = "B 站总结设置",
                                 saveNavId = "bili.save",
@@ -205,6 +208,51 @@ fun MyToolsApp(container: AppContainer) {
                                 onSave = { b, t -> container.biliStore.saveConfig(b, t) },
                                 onClear = { container.biliStore.clearConfig() },
                                 onSaved = { nav.pop() },
+                                extraContent = if (state.config.isReady) {
+                                    {
+                                        MochiListSection(
+                                            header = "后端登录态",
+                                            footer = "用于读取 B 站字幕，过期后会自动降级为语音识别。",
+                                        ) {
+                                            MochiListRow(
+                                                title = "检测后端 SESSDATA",
+                                                subtitle = if (state.sessdataExpired) {
+                                                    "最近检测到已过期，点击重新验证"
+                                                } else {
+                                                    "验证后端环境变量 BILI_SESSDATA 是否有效"
+                                                },
+                                                loading = state.checkingLogin,
+                                                onClick = if (state.checkingLogin) {
+                                                    null
+                                                } else {
+                                                    {
+                                                        scope.launch {
+                                                            container.biliStore.checkBackendLogin()
+                                                                .onSuccess { res ->
+                                                                    val msg = when {
+                                                                        res.ok -> if (res.name.isNotBlank()) {
+                                                                            "SESSDATA 有效（${res.name}）"
+                                                                        } else {
+                                                                            "SESSDATA 有效"
+                                                                        }
+                                                                        !res.configured -> "后端未配置 BILI_SESSDATA"
+                                                                        res.expired -> "SESSDATA 已过期，请更新后端环境变量"
+                                                                        else -> "未能确认登录态：${res.reason.ifBlank { "请稍后重试" }}"
+                                                                    }
+                                                                    toast.show(msg)
+                                                                }
+                                                                .onFailure { err ->
+                                                                    toast.show("检测失败", subtitle = err.message)
+                                                                }
+                                                        }
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
                             )
                         }
                         FeatureId.SUBS -> {
