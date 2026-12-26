@@ -26,6 +26,6 @@ object HttpClientFactory {
         .build()
 
     fun createSseClient(base: OkHttpClient): OkHttpClient = base.newBuilder()
-        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
         .build()
 }

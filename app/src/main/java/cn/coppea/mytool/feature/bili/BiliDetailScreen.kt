@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -384,6 +386,25 @@ fun BiliDetailScreen(
                                             }
                                         }
 
+                                        is BiliMdBlock.CodeBlock -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(MochiRoundedRectangle(10.dp))
+                                                    .background(codeBg)
+                                                    .horizontalScroll(rememberScrollState())
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            ) {
+                                                BasicText(
+                                                    text = block.code,
+                                                    style = MochiTheme.textStyles.footnote.copy(
+                                                        fontFamily = FontFamily.Monospace,
+                                                        color = cs.onSurface,
+                                                    ),
+                                                )
+                                            }
+                                        }
+
                                         BiliMdBlock.Divider -> {
                                             Box(
                                                 modifier = Modifier
@@ -449,13 +470,28 @@ fun BiliDetailScreen(
 
                     val doRefresh: () -> Unit = {
                         scope.launch {
-                            store.refreshStatus(force = true)
-                                .onSuccess {
-                                    toast.show("已刷新状态")
+                            store.refreshTaskStatus(bv, p)
+                                .onSuccess { res ->
+                                    val updatedTask = store.state.value.tasks.firstOrNull { it.key == targetKey }
+                                    if (res.readyCount > 0 || updatedTask?.state == BiliTaskState.SUMMARY_READY) {
+                                        toast.show("总结已就绪，正在读取…")
+                                        store.retryDetail(bv, p, scope)
+                                    } else {
+                                        toast.show("已刷新状态")
+                                    }
                                 }
                                 .onFailure { err ->
                                     toast.show("刷新失败", subtitle = err.message)
                                 }
+                        }
+                    }
+
+                    val doResubmit: () -> Unit = {
+                        scope.launch {
+                            val fb = store.resubmitTask(bv, p)
+                            if (fb.message.isNotBlank()) {
+                                toast.show(fb.message)
+                            }
                         }
                     }
 
@@ -506,10 +542,11 @@ fun BiliDetailScreen(
                                         Text("刷新状态")
                                     }
                                     MochiButton(
-                                        onClick = { store.retryDetail(bv, p, scope) },
+                                        onClick = doResubmit,
+                                        enabled = !state.submitting,
                                         style = MochiButtonStyle.Filled,
                                     ) {
-                                        Text("重试")
+                                        Text(if (state.submitting) "提交中…" else "重试")
                                     }
                                 }
                                 else -> {
@@ -521,10 +558,11 @@ fun BiliDetailScreen(
                                         Text("刷新状态")
                                     }
                                     MochiButton(
-                                        onClick = { store.retryDetail(bv, p, scope) },
+                                        onClick = doResubmit,
+                                        enabled = !state.submitting,
                                         style = MochiButtonStyle.Filled,
                                     ) {
-                                        Text("重新提交")
+                                        Text(if (state.submitting) "提交中…" else "重新提交")
                                     }
                                 }
                             }

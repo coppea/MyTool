@@ -25,7 +25,7 @@ data class BiliConfig(
     val sessdata: String = "",
 ) {
     val normalizedBase: String get() = BaseUrl.normalize(base)
-    val isReady: Boolean get() = normalizedBase.isNotEmpty()
+    val isReady: Boolean get() = normalizedBase.isNotEmpty() && apiToken.isNotBlank()
     val hasSessdata: Boolean get() = sessdata.isNotBlank()
 }
 
@@ -304,6 +304,7 @@ sealed interface BiliMdBlock {
 
     data class BulletItem(val spans: List<BiliInlineSpan>) : BiliMdBlock
     data class Blockquote(val spans: List<BiliInlineSpan>) : BiliMdBlock
+    data class CodeBlock(val code: String, val language: String = "") : BiliMdBlock
     data object Divider : BiliMdBlock
     data class Paragraph(val spans: List<BiliInlineSpan>) : BiliMdBlock
 }
@@ -312,6 +313,7 @@ object BiliMarkdown {
     private val SECTION_H1_RE = Regex("^(概览|内容概览|主要内容|关键判断|核心结论|细节|小结)")
     private val H1_LINE_RE = Regex("^#\\s+(.*)$")
     private val HEADING_RE = Regex("^(#{1,4})\\s+(.*)$")
+    private val FENCE_RE = Regex("^```\\s*([A-Za-z0-9_+.-]*)\\s*$")
     private val DIVIDER_RE = Regex("^(?:---+|\\*\\*\\*+|___+)$")
     private val BLOCKQUOTE_RE = Regex("^>\\s*(.*)$")
     private val LIST_ITEM_RE = Regex("^(?:[-*]|\\d+[.、])\\s+(.*)$")
@@ -336,9 +338,70 @@ object BiliMarkdown {
     fun parse(markdown: String, title: String): List<BiliMdBlock> {
         val (src, baseOffset) = stripTitleEcho(markdown, title)
         val blocks = ArrayList<BiliMdBlock>()
+        val quoteLines = ArrayList<List<BiliInlineSpan>>()
+        val codeLines = ArrayList<String>()
+        var inCodeFence = false
+        var codeLang = ""
+
+        fun flushQuote() {
+            if (quoteLines.isEmpty()) return
+            val merged = ArrayList<BiliInlineSpan>()
+            quoteLines.forEachIndexed { idx, spans ->
+                if (idx > 0) merged.add(BiliInlineSpan.Plain("\n"))
+                merged.addAll(spans)
+            }
+            blocks.add(BiliMdBlock.Blockquote(merged))
+            quoteLines.clear()
+        }
+
+        fun flushCode() {
+            if (codeLines.isEmpty()) {
+                codeLang = ""
+                return
+            }
+            blocks.add(BiliMdBlock.CodeBlock(code = codeLines.joinToString("\n"), language = codeLang))
+            codeLines.clear()
+            codeLang = ""
+        }
+
         for (rawLine in src.replace("\r\n", "\n").replace('\r', '\n').split('\n')) {
+            if (inCodeFence) {
+                if (FENCE_RE.matches(rawLine.trim())) {
+                    inCodeFence = false
+                    flushCode()
+                } else {
+                    codeLines.add(rawLine.trimEnd())
+                }
+                continue
+            }
+
             val line = rawLine.trim()
-            if (line.isEmpty()) continue
+            if (line.isEmpty()) {
+                flushQuote()
+                continue
+            }
+
+            val fenceMatch = FENCE_RE.matchEntire(line)
+            if (fenceMatch != null) {
+                flushQuote()
+                inCodeFence = true
+                codeLang = fenceMatch.groupValues[1]
+                continue
+            }
+
+            val quoteMatch = BLOCKQUOTE_RE.matchEntire(line)
+            if (quoteMatch != null) {
+                val quoteBody = quoteMatch.groupValues[1].trim()
+                if (quoteBody.isNotEmpty()) {
+                    quoteLines.add(parseInline(quoteBody))
+                } else {
+                    flushQuote()
+                }
+                continue
+            }
+
+            flushQuote()
+
             val headingMatch = HEADING_RE.matchEntire(line)
             if (headingMatch != null) {
                 val level = min(max(headingMatch.groupValues[1].length + baseOffset, 2), 5)
@@ -363,20 +426,16 @@ object BiliMarkdown {
                 blocks.add(BiliMdBlock.Divider)
                 continue
             }
-            val quoteMatch = BLOCKQUOTE_RE.matchEntire(line)
-            if (quoteMatch != null) {
-                val quoteBody = quoteMatch.groupValues[1].trim()
-                if (quoteBody.isNotEmpty()) {
-                    blocks.add(BiliMdBlock.Blockquote(parseInline(quoteBody)))
-                }
-                continue
-            }
             val listMatch = LIST_ITEM_RE.matchEntire(line)
             if (listMatch != null) {
                 blocks.add(BiliMdBlock.BulletItem(parseInline(listMatch.groupValues[1].trim())))
                 continue
             }
             blocks.add(BiliMdBlock.Paragraph(parseInline(line)))
+        }
+        flushQuote()
+        if (inCodeFence) {
+            flushCode()
         }
         return blocks
     }

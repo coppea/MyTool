@@ -20,6 +20,8 @@ import cn.coppea.mytool.feature.bili.BiliSummaryResult
 import cn.coppea.mytool.feature.bili.BiliTask
 import cn.coppea.mytool.feature.bili.BiliTaskState
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -231,6 +233,72 @@ class BiliTest {
         assertEquals(BiliInlineSpan.Code("code"), paragraph.spans[1])
     }
 
+    @Test
+    fun markdownMergesConsecutiveBlockquotesAndParsesCodeFences() {
+        val md = """
+            > 第一行引用
+            > 第二行**重点**与 `tip`
+            >
+            > 新引用块
+            ```kotlin
+            fun demo() {
+                println("hi")
+            }
+            ```
+            ```
+            unclosed line 1
+              indented line 2
+        """.trimIndent()
+        val blocks = BiliMarkdown.parse(md, "标题")
+        assertEquals(4, blocks.size)
+
+        val firstQuote = blocks[0] as BiliMdBlock.Blockquote
+        assertEquals(
+            listOf(
+                BiliInlineSpan.Plain("第一行引用"),
+                BiliInlineSpan.Plain("\n"),
+                BiliInlineSpan.Plain("第二行"),
+                BiliInlineSpan.Bold("重点"),
+                BiliInlineSpan.Plain("与 "),
+                BiliInlineSpan.Code("tip"),
+            ),
+            firstQuote.spans,
+        )
+
+        val secondQuote = blocks[1] as BiliMdBlock.Blockquote
+        assertEquals(listOf(BiliInlineSpan.Plain("新引用块")), secondQuote.spans)
+
+        val kotlinFence = blocks[2] as BiliMdBlock.CodeBlock
+        assertEquals("kotlin", kotlinFence.language)
+        assertEquals("fun demo() {\n    println(\"hi\")\n}", kotlinFence.code)
+
+        val unclosedFence = blocks[3] as BiliMdBlock.CodeBlock
+        assertEquals("", unclosedFence.language)
+        assertEquals("unclosed line 1\n  indented line 2", unclosedFence.code)
+    }
+
+    @Test
+    fun parseAsyncCachedResultReadsOutputTruncatedAndWarning() {
+        val obj = Json.parseToJsonElement(
+            """
+            {
+              "accepted": true,
+              "bv": "BV1TestDemo1",
+              "p": 2,
+              "title": "异步缓存视频",
+              "summary": "## 概览\n正文",
+              "output_truncated": true,
+              "warning": "归档稍慢"
+            }
+            """.trimIndent(),
+        ).jsonObject
+        val result = BiliClient.parseAsyncCachedResult(obj, "BV1Fallback1", 1, nowMs = 1234L)
+        assertEquals("BV1TestDemo1", result.bv)
+        assertEquals(2, result.p)
+        assertTrue(result.outputTruncated)
+        assertEquals("归档稍慢", result.warning)
+    }
+
     // ---------- BiliStore ----------
 
     @Test
@@ -240,6 +308,12 @@ class BiliTest {
         val storage = FakeLocalStorage()
         val api = FakeBiliApi()
         val store = BiliStore(secretStore, api, storage, nowMs = { clock }, backgroundScope = backgroundScope)
+
+        // Config requires both valid base URL and non-blank token
+        assertFalse(BiliConfig(base = "https://bili.example.com", apiToken = "").isReady)
+        assertTrue(BiliConfig(base = "https://bili.example.com", apiToken = "tok").isReady)
+        assertTrue(store.saveConfig("", "tok", "").isFailure)
+        assertTrue(store.saveConfig("https://bili.example.com", "   ", "").isFailure)
 
         // Rejects insecure public http
         assertTrue(store.saveConfig("http://public.example.com", "tok", "").isFailure)
@@ -362,10 +436,29 @@ class BiliTest {
         )
 
         val store = BiliStore(secretStore, FakeBiliApi(), storage, nowMs = { 5000L }, backgroundScope = backgroundScope)
+        assertEquals(1, storage.loadAllResultsCalls)
+        assertEquals(0, storage.loadResultCalls)
         val afterInit = store.state.value.tasks
         assertEquals(listOf("BV1FirstItem", "BV1OlderItem"), afterInit.map { it.bv })
         assertEquals("老 UP 主", afterInit[1].uploader)
         assertEquals(600, afterInit[1].duration)
+
+        // When all tasks already have uploader & duration, init skips loadAllResults completely
+        val completeStorage = FakeLocalStorage()
+        completeStorage.saveTasks(
+            listOf(
+                BiliTask(
+                    bv = "BV1Complete1",
+                    p = 1,
+                    title = "完整",
+                    uploader = "UP",
+                    duration = 120,
+                    state = BiliTaskState.SUMMARY_READY,
+                ),
+            ),
+        )
+        BiliStore(secretStore, FakeBiliApi(), completeStorage, nowMs = { 5000L }, backgroundScope = backgroundScope)
+        assertEquals(0, completeStorage.loadAllResultsCalls)
 
         // Verify openTask hydrates in place without reordering when cache appears after init
         val storage2 = FakeLocalStorage()
@@ -435,6 +528,169 @@ class BiliTest {
         assertEquals(2, store.state.value.tasks.first().p)
     }
 
+    @Test
+    fun submitFailureDoesNotLeavePhantomPendingOrClobberReadyTask() = runTest {
+        val secretStore = EncryptingSecretStore(FakeCrypto(), FakeBackend())
+        val storage = FakeLocalStorage()
+        val api = FakeBiliApi()
+        val existingReady = BiliTask(
+            bv = "BV1ReadyItem",
+            p = 1,
+            title = "已完成视频",
+            uploader = "作者",
+            duration = 200,
+            at = 1000L,
+            state = BiliTaskState.SUMMARY_READY,
+            imaOk = true,
+        )
+        storage.saveTasks(listOf(existingReady))
+
+        val store = BiliStore(secretStore, api, storage, nowMs = { 9000L }, backgroundScope = backgroundScope)
+        store.saveConfig("https://bili.example.com", "tok", "")
+        api.nextSubmit = Result.failure(IllegalStateException("网络断开"))
+
+        val newFail = store.submitFromText("BV1Phantom11")
+        assertFalse(newFail.ok)
+        assertEquals(1, store.state.value.tasks.size)
+        assertEquals("BV1ReadyItem", store.state.value.tasks.first().bv)
+
+        val clobberAttempt = store.submitFromText("BV1ReadyItem")
+        assertFalse(clobberAttempt.ok)
+        assertEquals(BiliTaskState.SUMMARY_READY, store.state.value.tasks.first().state)
+        assertEquals(1000L, store.state.value.tasks.first().at)
+    }
+
+    @Test
+    fun resubmitTaskUsesAsyncSubmitResetsSkipAiAndOpensCachedResult() = runTest {
+        val secretStore = EncryptingSecretStore(FakeCrypto(), FakeBackend())
+        val storage = FakeLocalStorage()
+        val api = FakeBiliApi()
+        storage.saveTasks(
+            listOf(
+                BiliTask(
+                    bv = "BV1FailedOne",
+                    p = 2,
+                    title = "失败视频",
+                    at = 1000L,
+                    state = BiliTaskState.FAILED,
+                    error = "超时",
+                ),
+            ),
+        )
+        val store = BiliStore(secretStore, api, storage, nowMs = { 5000L }, backgroundScope = backgroundScope)
+        store.saveConfig("https://bili.example.com", "tok", "sess")
+        store.setSkipAiSubtitle(true)
+
+        api.nextSubmit = Result.success(
+            BiliSubmitOutcome(
+                accepted = true,
+                running = true,
+                stage = "已受理",
+                bv = "BV1FailedOne",
+                p = 2,
+            ),
+        )
+        val fb = store.resubmitTask("BV1FailedOne", 2)
+        assertTrue(fb.ok)
+        assertEquals(true, api.lastSkipAi)
+        assertEquals(0, api.streamCalls)
+        assertFalse(store.state.value.skipAiSubtitle)
+        assertEquals(BiliTaskState.RUNNING, store.state.value.tasks.first().state)
+
+        // Hot-cache resubmit populates detailResult directly
+        val hotResult = BiliSummaryResult(
+            bv = "BV1FailedOne",
+            p = 2,
+            title = "失败视频",
+            uploader = "作者",
+            duration = 180,
+            summary = "## 概览\n重跑命中",
+            cached = true,
+        )
+        api.nextSubmit = Result.success(
+            BiliSubmitOutcome(
+                accepted = true,
+                running = false,
+                result = hotResult,
+                bv = hotResult.bv,
+                p = hotResult.p,
+            ),
+        )
+        val hotFb = store.resubmitTask("BV1FailedOne", 2)
+        assertEquals("BV1FailedOne" to 2, hotFb.openDetail)
+        assertEquals("BV1FailedOne@2", store.state.value.detailKey)
+        assertEquals(hotResult, store.state.value.detailResult)
+    }
+
+    @Test
+    fun refreshTaskStatusQueriesOnlyTargetEvenBeyondFiftyItems() = runTest {
+        val secretStore = EncryptingSecretStore(FakeCrypto(), FakeBackend())
+        val storage = FakeLocalStorage()
+        val api = FakeBiliApi()
+        val manyTasks = (1..60).map { idx ->
+            val bv = "BV1Item%05d".format(idx)
+            BiliTask(
+                bv = bv,
+                p = 1,
+                title = "视频 $idx",
+                at = (100 - idx).toLong(),
+                state = if (idx == 55) BiliTaskState.RUNNING else BiliTaskState.SUMMARY_READY,
+            )
+        }
+        storage.saveTasks(manyTasks)
+        val store = BiliStore(secretStore, api, storage, nowMs = { 10_000L }, backgroundScope = backgroundScope)
+        store.saveConfig("https://bili.example.com", "tok", "")
+
+        val targetBv = "BV1Item00055"
+        api.nextStatus = Result.success(
+            listOf(BiliStatusItem(targetBv, 1, BiliTaskState.SUMMARY_READY, title = "视频 55", imaOk = true)),
+        )
+        val fb = store.refreshTaskStatus(targetBv, 1).getOrThrow()
+        assertEquals(listOf(targetBv), api.lastStatusTasks.map { it.bv })
+        assertTrue(fb.changed)
+        assertEquals(1, fb.readyCount)
+        assertEquals(BiliTaskState.SUMMARY_READY, store.state.value.tasks.first { it.bv == targetBv }.state)
+    }
+
+    @Test
+    fun failedRefreshPreservesLastSyncAtAndRetriesPendingFreshCheck() = runTest {
+        var clock = 10_000L
+        val secretStore = EncryptingSecretStore(FakeCrypto(), FakeBackend())
+        val storage = FakeLocalStorage()
+        val api = FakeBiliApi()
+        val store = BiliStore(secretStore, api, storage, nowMs = { clock }, backgroundScope = backgroundScope)
+        store.saveConfig("https://bili.example.com", "tok", "")
+
+        api.nextSubmit = Result.success(
+            BiliSubmitOutcome(
+                accepted = true,
+                running = true,
+                stage = "已受理",
+                bv = "BV1FreshTest",
+                p = 1,
+            ),
+        )
+        assertTrue(store.submitFromText("BV1FreshTest").ok)
+
+        // First foreground refresh fails: lastSyncAt must stay 0 and pendingFreshCheck must remain true
+        api.nextStatus = Result.failure(IllegalStateException("临时断网"))
+        store.onForeground(this)
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, api.statusCalls)
+        assertEquals(0L, store.state.value.lastSyncAt)
+
+        // Within 60s throttle window, next foreground MUST retry because previous attempt failed
+        clock += 5_000L
+        api.nextStatus = Result.success(
+            listOf(BiliStatusItem("BV1FreshTest", 1, BiliTaskState.SUMMARY_READY, title = "好了")),
+        )
+        store.onForeground(this)
+        testScheduler.advanceUntilIdle()
+        assertEquals(2, api.statusCalls)
+        assertEquals(clock, store.state.value.lastSyncAt)
+        assertEquals(BiliTaskState.SUMMARY_READY, store.state.value.tasks.first().state)
+    }
+
     // ---------- Fakes ----------
 
     private class FakeBiliApi : BiliApi {
@@ -442,6 +698,8 @@ class BiliTest {
         var nextSubmit: Result<BiliSubmitOutcome> = Result.failure(IllegalStateException("unset"))
         var nextStatus: Result<List<BiliStatusItem>> = Result.success(emptyList())
         var submitCalls = 0
+        var statusCalls = 0
+        var lastStatusTasks: List<BiliTask> = emptyList()
         var lastSkipAi: Boolean? = null
         var streamCalls = 0
 
@@ -472,7 +730,11 @@ class BiliTest {
         override suspend fun fetchStatus(
             config: BiliConfig,
             tasks: List<BiliTask>,
-        ): Result<List<BiliStatusItem>> = nextStatus
+        ): Result<List<BiliStatusItem>> {
+            statusCalls++
+            lastStatusTasks = tasks
+            return nextStatus
+        }
 
         override suspend fun checkLogin(
             config: BiliConfig,
@@ -483,14 +745,23 @@ class BiliTest {
     private class FakeLocalStorage : BiliLocalStorage {
         private var tasks: List<BiliTask> = emptyList()
         private val results = LinkedHashMap<String, BiliSummaryResult>()
+        var loadResultCalls = 0
+        var loadAllResultsCalls = 0
 
         override fun loadTasks(): List<BiliTask> = tasks
         override fun saveTasks(tasks: List<BiliTask>) {
             this.tasks = tasks
         }
 
-        override fun loadResult(bv: String, p: Int): BiliSummaryResult? =
-            results[BiliRefs.taskKey(bv, p)]
+        override fun loadResult(bv: String, p: Int): BiliSummaryResult? {
+            loadResultCalls++
+            return results[BiliRefs.taskKey(bv, p)]
+        }
+
+        override fun loadAllResults(): Map<String, BiliSummaryResult> {
+            loadAllResultsCalls++
+            return LinkedHashMap(results)
+        }
 
         override fun saveResult(result: BiliSummaryResult) {
             results[BiliRefs.taskKey(result.bv, result.p)] = result

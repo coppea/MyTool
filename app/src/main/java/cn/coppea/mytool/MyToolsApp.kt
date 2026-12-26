@@ -70,6 +70,7 @@ fun MyToolsApp(container: AppContainer) {
                     }.getOrNull()
                     when {
                         currentRoute is AppRoute.Feature && currentRoute.featureKey == FeatureId.BILI.key -> Unit
+                        currentRoute is AppRoute.FeatureSettings && currentRoute.featureKey == FeatureId.BILI.key -> nav.pop()
                         currentRoute is AppRoute.BiliDetail -> nav.pop()
                         else -> nav.push(AppRoute.Feature(FeatureId.BILI.key))
                     }
@@ -79,7 +80,12 @@ fun MyToolsApp(container: AppContainer) {
                     )
                     if (feedback.openDetail != null) {
                         toast.show(feedback.message)
-                        nav.push(AppRoute.BiliDetail(bv = feedback.openDetail.first, p = feedback.openDetail.second))
+                        val afterRoute = runCatching {
+                            nav.decodeRoute(nav.mochiNavigator.current)
+                        }.getOrNull()
+                        if (afterRoute is AppRoute.Feature && afterRoute.featureKey == FeatureId.BILI.key) {
+                            nav.push(AppRoute.BiliDetail(bv = feedback.openDetail.first, p = feedback.openDetail.second))
+                        }
                     } else if (feedback.message.isNotBlank()) {
                         toast.show(feedback.message)
                     }

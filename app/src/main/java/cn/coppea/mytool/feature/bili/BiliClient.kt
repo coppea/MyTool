@@ -2,7 +2,10 @@ package cn.coppea.mytool.feature.bili
 
 import cn.coppea.mytool.core.network.BaseUrl
 import cn.coppea.mytool.core.network.HttpClientFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -17,10 +20,13 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlin.random.Random
 
@@ -67,22 +73,55 @@ class BiliClient(
         .post(body.toString().toRequestBody(jsonMediaType))
         .build()
 
-    override suspend fun resolveShortUrl(shortUrl: String): Result<BiliRef> = withContext(Dispatchers.IO) {
-        val direct = BiliRefs.refOf(shortUrl)
-        if (direct.bv.isNotEmpty()) return@withContext Result.success(direct)
-        val target = BiliRefs.extractFirstShortUrl(shortUrl)
-            ?: return@withContext Result.failure(IllegalArgumentException("未识别到短链"))
+    private suspend fun <T> executeCancellable(call: Call, block: (Response) -> T): T = withContext(Dispatchers.IO) {
+        val handle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
         try {
+            call.execute().use { response ->
+                coroutineContext.ensureActive()
+                block(response)
+            }
+        } catch (e: IOException) {
+            coroutineContext.ensureActive()
+            throw e
+        } finally {
+            handle?.dispose()
+        }
+    }
+
+    private fun readUtf8Bounded(response: Response, maxBytes: Int = 65_536): String {
+        val stream = response.body?.byteStream() ?: return ""
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var remaining = maxBytes
+        while (remaining > 0) {
+            val read = stream.read(buf, 0, minOf(buf.size, remaining))
+            if (read <= 0) break
+            out.write(buf, 0, read)
+            remaining -= read
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
+    override suspend fun resolveShortUrl(shortUrl: String): Result<BiliRef> {
+        val direct = BiliRefs.refOf(shortUrl)
+        if (direct.bv.isNotEmpty()) return Result.success(direct)
+        val target = BiliRefs.extractFirstShortUrl(shortUrl)
+            ?: return Result.failure(IllegalArgumentException("未识别到短链"))
+        return try {
             val request = Request.Builder().url(target).get().build()
-            httpClient.newCall(request).execute().use { response ->
+            executeCancellable(httpClient.newCall(request)) { response ->
                 val finalUrl = response.request.url.toString()
                 val fromUrl = BiliRefs.refOf(finalUrl)
-                if (fromUrl.bv.isNotEmpty()) return@withContext Result.success(fromUrl)
-                val body = response.body?.string().orEmpty()
+                if (fromUrl.bv.isNotEmpty()) return@executeCancellable Result.success(fromUrl)
+                val body = readUtf8Bounded(response)
                 val fromBody = BiliRefs.refOf(body)
-                if (fromBody.bv.isNotEmpty()) return@withContext Result.success(fromBody)
+                if (fromBody.bv.isNotEmpty()) return@executeCancellable Result.success(fromBody)
                 Result.failure(IllegalStateException("短链解析失败，请复制完整 B 站链接"))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(IllegalStateException(BaseUrl.classifyNetworkError(e).let {
                 if (it == "请求超时") "短链打开超时，请稍后重试" else "短链打不开：$it"
@@ -95,77 +134,75 @@ class BiliClient(
         bv: String,
         p: Int,
         skipAi: Boolean,
-    ): Result<BiliSubmitOutcome> = withContext(Dispatchers.IO) {
-        try {
-            val endpoint = summarizeEndpoint(config)
-            val payload = buildJsonObject {
-                put("url", bv)
-                put("p", p.coerceAtLeast(1))
-                put("token", config.apiToken)
-                put("sessdata", config.sessdata)
-                put("resummarize", false)
-                put("retranscribe", false)
-                put("skip_ai_subtitle", skipAi)
-                put("async", true)
+    ): Result<BiliSubmitOutcome> = try {
+        val endpoint = summarizeEndpoint(config)
+        val payload = buildJsonObject {
+            put("url", bv)
+            put("p", p.coerceAtLeast(1))
+            put("token", config.apiToken)
+            put("sessdata", config.sessdata)
+            put("skip_ai_subtitle", skipAi)
+            put("async", true)
+        }
+        executeCancellable(httpClient.newCall(buildPostRequest(endpoint, payload))) { response ->
+            val bodyText = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                return@executeCancellable Result.failure(IllegalStateException(parseHttpError(response.code, bodyText)))
             }
-            sseClient.newCall(buildPostRequest(endpoint, payload)).execute().use { response ->
-                val bodyText = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(IllegalStateException(parseHttpError(response.code, bodyText)))
+            BiliRefs.tupleError(bodyText)?.let {
+                return@executeCancellable Result.failure(IllegalStateException(it))
+            }
+            val trimmed = bodyText.trimStart()
+            if (trimmed.startsWith('{')) {
+                val obj = json.parseToJsonElement(trimmed).jsonObject
+                obj.stringOrNull("error")?.takeIf { it.isNotBlank() }?.let {
+                    return@executeCancellable Result.failure(IllegalStateException(it))
                 }
-                BiliRefs.tupleError(bodyText)?.let {
-                    return@withContext Result.failure(IllegalStateException(it))
-                }
-                val trimmed = bodyText.trimStart()
-                if (trimmed.startsWith('{')) {
-                    val obj = json.parseToJsonElement(trimmed).jsonObject
-                    obj.stringOrNull("error")?.takeIf { it.isNotBlank() }?.let {
-                        return@withContext Result.failure(IllegalStateException(it))
-                    }
-                    if (obj.boolOrNull("accepted") == true) {
-                        val summary = obj.stringOrNull("summary").orEmpty()
-                        if (summary.isNotEmpty()) {
-                            val result = parseAsyncCachedResult(obj, bv, p, nowMs())
-                            return@withContext Result.success(
-                                BiliSubmitOutcome(
-                                    accepted = true,
-                                    running = false,
-                                    result = result,
-                                    bv = result.bv,
-                                    p = result.p,
-                                ),
-                            )
-                        }
-                        return@withContext Result.success(
+                if (obj.boolOrNull("accepted") == true) {
+                    val summary = obj.stringOrNull("summary").orEmpty()
+                    if (summary.isNotEmpty()) {
+                        val result = parseAsyncCachedResult(obj, bv, p, nowMs())
+                        return@executeCancellable Result.success(
                             BiliSubmitOutcome(
                                 accepted = true,
-                                running = true,
-                                duplicate = obj.boolOrNull("duplicate") == true,
-                                stage = obj.stringOrNull("stage").orEmpty().ifBlank { "已受理" },
-                                bv = obj.stringOrNull("bv").orEmpty().ifBlank { bv },
-                                p = obj.intOrNull("p") ?: p.coerceAtLeast(1),
+                                running = false,
+                                result = result,
+                                bv = result.bv,
+                                p = result.p,
                             ),
                         )
                     }
+                    return@executeCancellable Result.success(
+                        BiliSubmitOutcome(
+                            accepted = true,
+                            running = true,
+                            duplicate = obj.boolOrNull("duplicate") == true,
+                            stage = obj.stringOrNull("stage").orEmpty().ifBlank { "已受理" },
+                            bv = obj.stringOrNull("bv").orEmpty().ifBlank { bv },
+                            p = obj.intOrNull("p") ?: p.coerceAtLeast(1),
+                        ),
+                    )
                 }
-                // Fallback for older SSE-only backends ignoring async=true
-                val events = parseSseEvents(bodyText)
-                val result = buildResultFromEvents(events, bv, p, nowMs())
-                Result.success(
-                    BiliSubmitOutcome(
-                        accepted = true,
-                        running = false,
-                        result = result,
-                        bv = result.bv,
-                        p = result.p,
-                    ),
-                )
             }
-        } catch (e: IOException) {
-            Result.failure(IllegalStateException(friendlyNetworkError(e)))
-        } catch (e: Exception) {
-            Result.failure(e)
+            // Fallback for older SSE-only backends ignoring async=true
+            val events = parseSseEvents(bodyText)
+            val result = buildResultFromEvents(events, bv, p, nowMs())
+            Result.success(
+                BiliSubmitOutcome(
+                    accepted = true,
+                    running = false,
+                    result = result,
+                    bv = result.bv,
+                    p = result.p,
+                ),
+            )
         }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IOException) {
+        Result.failure(IllegalStateException(friendlyNetworkError(e)))
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     override suspend fun fetchSummaryStream(
@@ -174,164 +211,162 @@ class BiliClient(
         p: Int,
         skipAi: Boolean,
         onStage: (String) -> Unit,
-    ): Result<BiliSummaryResult> = withContext(Dispatchers.IO) {
-        try {
-            val endpoint = summarizeEndpoint(config)
-            val payload = buildJsonObject {
-                put("url", bv)
-                put("p", p.coerceAtLeast(1))
-                put("token", config.apiToken)
-                put("sessdata", config.sessdata)
-                put("resummarize", false)
-                put("retranscribe", false)
-                put("skip_ai_subtitle", skipAi)
+    ): Result<BiliSummaryResult> = try {
+        val endpoint = summarizeEndpoint(config)
+        val payload = buildJsonObject {
+            put("url", bv)
+            put("p", p.coerceAtLeast(1))
+            put("token", config.apiToken)
+            put("sessdata", config.sessdata)
+            put("skip_ai_subtitle", skipAi)
+        }
+        executeCancellable(sseClient.newCall(buildPostRequest(endpoint, payload))) { response ->
+            val body = response.body
+                ?: return@executeCancellable Result.failure(IllegalStateException("服务未返回内容"))
+            if (!response.isSuccessful) {
+                val errText = body.string()
+                return@executeCancellable Result.failure(IllegalStateException(parseHttpError(response.code, errText)))
             }
-            sseClient.newCall(buildPostRequest(endpoint, payload)).execute().use { response ->
-                val body = response.body
-                    ?: return@withContext Result.failure(IllegalStateException("服务未返回内容"))
-                if (!response.isSuccessful) {
-                    val errText = body.string()
-                    return@withContext Result.failure(IllegalStateException(parseHttpError(response.code, errText)))
-                }
-                val source = body.source()
-                val rawBuffer = StringBuilder()
-                val events = ArrayList<JsonObject>()
-                val eventLines = ArrayList<String>()
-                var isJsonOrTuple = false
+            val source = body.source()
+            val rawBuffer = StringBuilder()
+            val events = ArrayList<JsonObject>()
+            val eventLines = ArrayList<String>()
+            var isJsonOrTuple = false
 
-                while (true) {
-                    val line = source.readUtf8Line() ?: break
-                    val trimmedLine = line.trim()
-                    if (rawBuffer.isEmpty() && trimmedLine.isNotEmpty()) {
-                        if (trimmedLine.startsWith('[') || trimmedLine.startsWith('{')) {
-                            isJsonOrTuple = true
-                        }
-                    }
-                    if (isJsonOrTuple) {
-                        rawBuffer.append(line).append('\n')
-                        continue
-                    }
-                    if (trimmedLine.isEmpty()) {
-                        flushEventLines(eventLines, events, onStage)
-                        eventLines.clear()
-                    } else if (trimmedLine.startsWith("data:")) {
-                        eventLines.add(trimmedLine.substring(5).trim())
+            while (true) {
+                val line = source.readUtf8Line() ?: break
+                val trimmedLine = line.trim()
+                if (rawBuffer.isEmpty() && trimmedLine.isNotEmpty()) {
+                    if (trimmedLine.startsWith('[') || trimmedLine.startsWith('{')) {
+                        isJsonOrTuple = true
                     }
                 }
                 if (isJsonOrTuple) {
-                    val full = rawBuffer.toString().trim()
-                    BiliRefs.tupleError(full)?.let {
-                        return@withContext Result.failure(IllegalStateException(it))
-                    }
-                    val obj = runCatching { json.parseToJsonElement(full).jsonObject }.getOrNull()
-                    obj?.stringOrNull("error")?.takeIf { it.isNotBlank() }?.let {
-                        return@withContext Result.failure(IllegalStateException(it))
-                    }
-                    return@withContext Result.failure(IllegalStateException("服务未返回总结流"))
+                    rawBuffer.append(line).append('\n')
+                    continue
                 }
-                if (eventLines.isNotEmpty()) {
+                if (trimmedLine.isEmpty()) {
                     flushEventLines(eventLines, events, onStage)
+                    eventLines.clear()
+                } else if (trimmedLine.startsWith("data:")) {
+                    eventLines.add(trimmedLine.substring(5).trim())
                 }
-                Result.success(buildResultFromEvents(events, bv, p, nowMs()))
             }
-        } catch (e: IOException) {
-            Result.failure(IllegalStateException(friendlyNetworkError(e)))
-        } catch (e: Exception) {
-            Result.failure(e)
+            if (isJsonOrTuple) {
+                val full = rawBuffer.toString().trim()
+                BiliRefs.tupleError(full)?.let {
+                    return@executeCancellable Result.failure(IllegalStateException(it))
+                }
+                val obj = runCatching { json.parseToJsonElement(full).jsonObject }.getOrNull()
+                obj?.stringOrNull("error")?.takeIf { it.isNotBlank() }?.let {
+                    return@executeCancellable Result.failure(IllegalStateException(it))
+                }
+                return@executeCancellable Result.failure(IllegalStateException("服务未返回总结流"))
+            }
+            if (eventLines.isNotEmpty()) {
+                flushEventLines(eventLines, events, onStage)
+            }
+            Result.success(buildResultFromEvents(events, bv, p, nowMs()))
         }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IOException) {
+        Result.failure(IllegalStateException(friendlyNetworkError(e)))
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
-    override suspend fun fetchStatus(config: BiliConfig, tasks: List<BiliTask>): Result<List<BiliStatusItem>> =
-        withContext(Dispatchers.IO) {
-            try {
-                val endpoint = summarizeEndpoint(config)
-                val seen = HashSet<String>()
-                val refs = ArrayList<String>()
-                for (task in tasks) {
-                    val label = BiliRefs.labelOf(task.bv, task.p)
-                    if (seen.add(label)) {
-                        refs.add(label)
-                        if (refs.size >= 50) break
-                    }
-                }
-                if (refs.isEmpty()) return@withContext Result.success(emptyList())
-
-                val payload = buildJsonObject {
-                    put("status", buildJsonArray { refs.forEach { add(JsonPrimitive(it)) } })
-                    put("token", config.apiToken)
-                }
-                httpClient.newCall(buildPostRequest(endpoint, payload)).execute().use { response ->
-                    val text = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        return@withContext Result.failure(IllegalStateException(parseHttpError(response.code, text)))
-                    }
-                    BiliRefs.tupleError(text)?.let {
-                        return@withContext Result.failure(IllegalStateException(it))
-                    }
-                    val obj = json.parseToJsonElement(text).jsonObject
-                    obj.stringOrNull("error")?.takeIf { it.isNotBlank() }?.let {
-                        return@withContext Result.failure(IllegalStateException(it))
-                    }
-                    val arr = obj["items"] as? JsonArray ?: return@withContext Result.success(emptyList())
-                    val items = arr.mapNotNull { el ->
-                        val item = el as? JsonObject ?: return@mapNotNull null
-                        val bv = item.stringOrNull("bv")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                        BiliStatusItem(
-                            bv = bv,
-                            p = item.intOrNull("p") ?: 1,
-                            state = item.stringOrNull("state").orEmpty().ifBlank { BiliTaskState.MISSING },
-                            stage = item.stringOrNull("stage").orEmpty(),
-                            title = item.stringOrNull("title").orEmpty(),
-                            imaOk = item.boolOrNull("ima_ok"),
-                            error = item.stringOrNull("error").orEmpty(),
-                        )
-                    }
-                    Result.success(items)
-                }
-            } catch (e: IOException) {
-                Result.failure(IllegalStateException(friendlyNetworkError(e)))
-            } catch (e: Exception) {
-                Result.failure(e)
+    override suspend fun fetchStatus(config: BiliConfig, tasks: List<BiliTask>): Result<List<BiliStatusItem>> = try {
+        val endpoint = summarizeEndpoint(config)
+        val seen = HashSet<String>()
+        val refs = ArrayList<String>()
+        for (task in tasks) {
+            val label = BiliRefs.labelOf(task.bv, task.p)
+            if (seen.add(label)) {
+                refs.add(label)
+                if (refs.size >= 50) break
             }
         }
-
-    override suspend fun checkLogin(config: BiliConfig, sessdata: String): Result<BiliLoginCheckResult> =
-        withContext(Dispatchers.IO) {
-            try {
-                val endpoint = summarizeEndpoint(config)
-                val payload = buildJsonObject {
-                    put("check", "login")
-                    put("token", config.apiToken)
-                    put("sessdata", sessdata)
+        if (refs.isEmpty()) {
+            Result.success(emptyList())
+        } else {
+            val payload = buildJsonObject {
+                put("status", buildJsonArray { refs.forEach { add(JsonPrimitive(it)) } })
+                put("token", config.apiToken)
+            }
+            executeCancellable(httpClient.newCall(buildPostRequest(endpoint, payload))) { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return@executeCancellable Result.failure(IllegalStateException(parseHttpError(response.code, text)))
                 }
-                httpClient.newCall(buildPostRequest(endpoint, payload)).execute().use { response ->
-                    val text = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        return@withContext Result.failure(IllegalStateException(parseHttpError(response.code, text)))
-                    }
-                    BiliRefs.tupleError(text)?.let {
-                        return@withContext Result.failure(IllegalStateException(it))
-                    }
-                    val obj = json.parseToJsonElement(text).jsonObject
-                    obj.stringOrNull("error")?.takeIf { it.isNotBlank() }?.let {
-                        return@withContext Result.failure(IllegalStateException(it))
-                    }
-                    Result.success(
-                        BiliLoginCheckResult(
-                            ok = obj.boolOrNull("ok") == true,
-                            name = obj.stringOrNull("name").orEmpty(),
-                            mid = obj.longOrNull("mid") ?: 0L,
-                            vip = obj.boolOrNull("vip") == true,
-                            reason = obj.stringOrNull("reason").orEmpty(),
-                        ),
+                BiliRefs.tupleError(text)?.let {
+                    return@executeCancellable Result.failure(IllegalStateException(it))
+                }
+                val obj = json.parseToJsonElement(text).jsonObject
+                obj.stringOrNull("error")?.takeIf { it.isNotBlank() }?.let {
+                    return@executeCancellable Result.failure(IllegalStateException(it))
+                }
+                val arr = obj["items"] as? JsonArray ?: return@executeCancellable Result.success(emptyList())
+                val items = arr.mapNotNull { el ->
+                    val item = el as? JsonObject ?: return@mapNotNull null
+                    val bv = item.stringOrNull("bv")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    BiliStatusItem(
+                        bv = bv,
+                        p = item.intOrNull("p") ?: 1,
+                        state = item.stringOrNull("state").orEmpty().ifBlank { BiliTaskState.MISSING },
+                        stage = item.stringOrNull("stage").orEmpty(),
+                        title = item.stringOrNull("title").orEmpty(),
+                        imaOk = item.boolOrNull("ima_ok"),
+                        error = item.stringOrNull("error").orEmpty(),
                     )
                 }
-            } catch (e: IOException) {
-                Result.failure(IllegalStateException(friendlyNetworkError(e)))
-            } catch (e: Exception) {
-                Result.failure(e)
+                Result.success(items)
             }
         }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IOException) {
+        Result.failure(IllegalStateException(friendlyNetworkError(e)))
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    override suspend fun checkLogin(config: BiliConfig, sessdata: String): Result<BiliLoginCheckResult> = try {
+        val endpoint = summarizeEndpoint(config)
+        val payload = buildJsonObject {
+            put("check", "login")
+            put("token", config.apiToken)
+            put("sessdata", sessdata)
+        }
+        executeCancellable(httpClient.newCall(buildPostRequest(endpoint, payload))) { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                return@executeCancellable Result.failure(IllegalStateException(parseHttpError(response.code, text)))
+            }
+            BiliRefs.tupleError(text)?.let {
+                return@executeCancellable Result.failure(IllegalStateException(it))
+            }
+            val obj = json.parseToJsonElement(text).jsonObject
+            obj.stringOrNull("error")?.takeIf { it.isNotBlank() }?.let {
+                return@executeCancellable Result.failure(IllegalStateException(it))
+            }
+            Result.success(
+                BiliLoginCheckResult(
+                    ok = obj.boolOrNull("ok") == true,
+                    name = obj.stringOrNull("name").orEmpty(),
+                    mid = obj.longOrNull("mid") ?: 0L,
+                    vip = obj.boolOrNull("vip") == true,
+                    reason = obj.stringOrNull("reason").orEmpty(),
+                ),
+            )
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IOException) {
+        Result.failure(IllegalStateException(friendlyNetworkError(e)))
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
 
     private fun flushEventLines(
         dataLines: List<String>,
@@ -461,7 +496,7 @@ class BiliClient(
             )
         }
 
-        private fun parseAsyncCachedResult(
+        internal fun parseAsyncCachedResult(
             obj: JsonObject,
             fallbackBv: String,
             fallbackP: Int,
@@ -476,6 +511,7 @@ class BiliClient(
                 p = obj.intOrNull("p") ?: fallbackP.coerceAtLeast(1),
                 title = obj.stringOrNull("title").orEmpty(),
                 summary = summary,
+                warning = obj.stringOrNull("warning").orEmpty().take(200),
                 chars = chars,
                 summaryChars = obj.intOrNull("summary_chars") ?: summary.length,
                 cached = obj.boolOrNull("cached") != false,
@@ -490,6 +526,7 @@ class BiliClient(
                 coveredSec = obj.intOrNull("covered_sec") ?: 0,
                 inputLimit = obj.intOrNull("input_limit") ?: 0,
                 stale = obj.boolOrNull("stale") == true,
+                outputTruncated = obj.boolOrNull("output_truncated") == true,
                 uploader = obj.stringOrNull("uploader").orEmpty(),
                 duration = obj.intOrNull("duration") ?: 0,
                 pubdate = obj.longOrNull("pubdate") ?: 0L,

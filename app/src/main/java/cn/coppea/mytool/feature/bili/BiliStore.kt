@@ -24,6 +24,7 @@ interface BiliLocalStorage {
     fun loadTasks(): List<BiliTask>
     fun saveTasks(tasks: List<BiliTask>)
     fun loadResult(bv: String, p: Int): BiliSummaryResult?
+    fun loadAllResults(): Map<String, BiliSummaryResult>
     fun saveResult(result: BiliSummaryResult)
     fun removeResult(bv: String, p: Int)
     fun clearAll()
@@ -33,6 +34,9 @@ class SharedPrefsBiliLocalStorage(context: Context) : BiliLocalStorage {
     private val prefs = context.applicationContext
         .getSharedPreferences("mytool_bili_local", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Volatile
+    private var cachedResults: Map<String, BiliSummaryResult>? = null
 
     override fun loadTasks(): List<BiliTask> {
         val raw = prefs.getString(KEY_TASKS, null) ?: return emptyList()
@@ -45,19 +49,23 @@ class SharedPrefsBiliLocalStorage(context: Context) : BiliLocalStorage {
             .apply()
     }
 
-    override fun loadResult(bv: String, p: Int): BiliSummaryResult? {
-        val map = loadResultMap()
-        return map[BiliRefs.taskKey(bv, p)]
-    }
+    override fun loadResult(bv: String, p: Int): BiliSummaryResult? =
+        loadResultMap()[BiliRefs.taskKey(bv, p)]
+
+    override fun loadAllResults(): Map<String, BiliSummaryResult> = loadResultMap()
 
     override fun saveResult(result: BiliSummaryResult) {
         val key = BiliRefs.taskKey(result.bv, result.p)
-        val ordered = LinkedHashMap<String, BiliSummaryResult>()
-        ordered[key] = result
-        for ((k, v) in loadResultMap()) {
-            if (k != key && ordered.size < BiliRefs.MAX_CACHED_RESULTS) {
-                ordered[k] = v
-            }
+        val ordered = synchronized(this) {
+            val map = loadResultMapLocked()
+            LinkedHashMap<String, BiliSummaryResult>().apply {
+                put(key, result)
+                for ((k, v) in map) {
+                    if (k != key && size < BiliRefs.MAX_CACHED_RESULTS) {
+                        put(k, v)
+                    }
+                }
+            }.also { cachedResults = it }
         }
         prefs.edit()
             .putString(KEY_RESULTS, json.encodeToString(ordered))
@@ -66,24 +74,38 @@ class SharedPrefsBiliLocalStorage(context: Context) : BiliLocalStorage {
 
     override fun removeResult(bv: String, p: Int) {
         val key = BiliRefs.taskKey(bv, p)
-        val map = loadResultMap()
-        if (key !in map) return
-        val next = LinkedHashMap(map)
-        next.remove(key)
+        val next = synchronized(this) {
+            val map = loadResultMapLocked()
+            if (key !in map) return
+            LinkedHashMap(map).apply { remove(key) }.also { cachedResults = it }
+        }
         prefs.edit()
             .putString(KEY_RESULTS, json.encodeToString(next))
             .apply()
     }
 
     override fun clearAll() {
+        synchronized(this) {
+            cachedResults = emptyMap()
+        }
         prefs.edit().clear().apply()
     }
 
-    private fun loadResultMap(): Map<String, BiliSummaryResult> {
-        val raw = prefs.getString(KEY_RESULTS, null) ?: return emptyMap()
-        return runCatching {
-            json.decodeFromString<Map<String, BiliSummaryResult>>(raw)
-        }.getOrDefault(emptyMap())
+    private fun loadResultMap(): Map<String, BiliSummaryResult> =
+        cachedResults ?: synchronized(this) { loadResultMapLocked() }
+
+    private fun loadResultMapLocked(): Map<String, BiliSummaryResult> {
+        cachedResults?.let { return it }
+        val raw = prefs.getString(KEY_RESULTS, null)
+        val parsed = if (raw == null) {
+            emptyMap()
+        } else {
+            runCatching {
+                json.decodeFromString<Map<String, BiliSummaryResult>>(raw)
+            }.getOrDefault(emptyMap())
+        }
+        cachedResults = parsed
+        return parsed
     }
 
     private companion object {
@@ -160,22 +182,24 @@ class BiliStore(
 
     fun saveConfig(rawBase: String, rawToken: String, rawSessdata: String): Result<BiliConfig> {
         val trimmedBase = rawBase.trim()
-        val normalized = if (trimmedBase.isEmpty()) {
-            ""
-        } else {
-            val parsed = BaseUrl.parse(trimmedBase)
-            if (parsed.origin.isEmpty()) {
-                return Result.failure(IllegalArgumentException(parsed.message))
-            }
-            parsed.origin
+        if (trimmedBase.isEmpty()) {
+            return Result.failure(IllegalArgumentException("请填写总结服务地址"))
+        }
+        val parsed = BaseUrl.parse(trimmedBase)
+        if (parsed.origin.isEmpty()) {
+            return Result.failure(IllegalArgumentException(parsed.message))
         }
         val token = rawToken.trim()
+        if (token.isEmpty()) {
+            return Result.failure(IllegalArgumentException("请填写 API Token"))
+        }
+        val normalized = parsed.origin
         val sessdata = rawSessdata.trim()
         return try {
             scoped.writeAtomic(
                 mapOf(
-                    KEY_BASE to normalized.ifEmpty { null },
-                    KEY_TOKEN to token.ifEmpty { null },
+                    KEY_BASE to normalized,
+                    KEY_TOKEN to token,
                     KEY_SESSDATA to sessdata.ifEmpty { null },
                 ),
             )
@@ -272,6 +296,59 @@ class BiliStore(
         }
     }
 
+    suspend fun resubmitTask(bv: String, p: Int): BiliSubmitFeedback {
+        val current = _state.value
+        if (current.submitting) {
+            return BiliSubmitFeedback(ok = false, message = "正在提交上一条任务")
+        }
+        if (!current.config.isReady) {
+            return BiliSubmitFeedback(ok = false, message = "请先配置总结服务地址和 API Token")
+        }
+        val effectiveSkipAi = current.config.hasSessdata && current.skipAiSubtitle
+        val normalizedP = p.coerceAtLeast(1)
+
+        _state.update {
+            it.copy(
+                submitting = true,
+                submitProgress = "正在提交…",
+                submitError = null,
+            )
+        }
+
+        return try {
+            val feedback = submitSingle(
+                config = current.config,
+                ref = BiliRef(bv = bv, p = normalizedP),
+                skipAi = effectiveSkipAi,
+                hadMultiple = false,
+            )
+            if (feedback.openDetail != null) {
+                val targetBv = feedback.openDetail.first
+                val targetP = feedback.openDetail.second
+                val cached = storage.loadResult(targetBv, targetP)
+                if (cached != null) {
+                    _state.update {
+                        it.copy(
+                            detailKey = BiliRefs.taskKey(targetBv, targetP),
+                            detailLoading = false,
+                            detailStage = null,
+                            detailError = null,
+                            detailResult = cached,
+                        )
+                    }
+                }
+            }
+            feedback
+        } finally {
+            _state.update {
+                it.copy(
+                    submitting = false,
+                    submitProgress = null,
+                )
+            }
+        }
+    }
+
     private suspend fun submitSingle(
         config: BiliConfig,
         ref: BiliRef,
@@ -294,15 +371,6 @@ class BiliStore(
             _state.update { it.copy(submitError = msg) }
             return BiliSubmitFeedback(ok = false, message = msg)
         }
-
-        upsertTask(
-            BiliTask(
-                bv = resolved.bv,
-                p = resolved.p,
-                state = BiliTaskState.PENDING,
-                at = nowMs(),
-            ),
-        )
 
         val outcome = api.submitAsync(config, resolved.bv, resolved.p, skipAi).getOrElse { err ->
             val msg = err.message ?: "提交失败"
@@ -367,11 +435,46 @@ class BiliStore(
             val items = api.fetchStatus(current.config, pending).getOrElse { err ->
                 return Result.failure(err)
             }
-            val byKey = items.associateBy { BiliRefs.taskKey(it.bv, it.p) }
-            var changed = false
-            var updatedCount = 0
-            var readyCount = 0
-            val nextTasks = _state.value.tasks.map { task ->
+            val feedback = applyStatusItems(items, now)
+            _state.update { it.copy(lastSyncAt = now) }
+            Result.success(feedback)
+        } finally {
+            _state.update { it.copy(checking = false) }
+        }
+    }
+
+    suspend fun refreshTaskStatus(bv: String, p: Int): Result<BiliSyncFeedback> {
+        val current = _state.value
+        if (!current.config.isReady || current.checking) {
+            return Result.success(BiliSyncFeedback(changed = false, updatedCount = 0, readyCount = 0))
+        }
+        val normalizedP = p.coerceAtLeast(1)
+        val targetKey = BiliRefs.taskKey(bv, normalizedP)
+        val targetTask = current.tasks.firstOrNull { it.key == targetKey } ?: BiliTask(bv = bv, p = normalizedP)
+        _state.update { it.copy(checking = true) }
+        val now = nowMs()
+        return try {
+            val items = api.fetchStatus(current.config, listOf(targetTask)).getOrElse { err ->
+                return Result.failure(err)
+            }
+            Result.success(applyStatusItems(items, now))
+        } finally {
+            _state.update { it.copy(checking = false) }
+        }
+    }
+
+    private fun applyStatusItems(items: List<BiliStatusItem>, now: Long): BiliSyncFeedback {
+        val byKey = items.associateBy { BiliRefs.taskKey(it.bv, it.p) }
+        var changed = false
+        var updatedCount = 0
+        var readyCount = 0
+        var mergedToSave: List<BiliTask>? = null
+
+        _state.update { st ->
+            var localChanged = false
+            var localUpdated = 0
+            var localReady = 0
+            val nextTasks = st.tasks.map { task ->
                 val remote = byKey[task.key] ?: return@map task
                 if (remote.state == BiliTaskState.MISSING) {
                     val age = now - task.at
@@ -389,10 +492,10 @@ class BiliStore(
                 ) {
                     return@map task
                 }
-                changed = true
-                updatedCount++
+                localChanged = true
+                localUpdated++
                 if (remote.state == BiliTaskState.SUMMARY_READY && task.state != BiliTaskState.SUMMARY_READY) {
-                    readyCount++
+                    localReady++
                 }
                 task.copy(
                     title = nextTitle,
@@ -402,14 +505,21 @@ class BiliStore(
                     error = nextErr,
                 )
             }
-            if (changed) {
-                storage.saveTasks(nextTasks)
-                _state.update { it.copy(tasks = nextTasks) }
+            changed = localChanged
+            updatedCount = localUpdated
+            readyCount = localReady
+            if (localChanged) {
+                mergedToSave = nextTasks
+                st.copy(tasks = nextTasks)
+            } else {
+                st
             }
-            Result.success(BiliSyncFeedback(changed = changed, updatedCount = updatedCount, readyCount = readyCount))
-        } finally {
-            _state.update { it.copy(checking = false, lastSyncAt = now) }
         }
+
+        if (changed) {
+            mergedToSave?.let { storage.saveTasks(it) }
+        }
+        return BiliSyncFeedback(changed = changed, updatedCount = updatedCount, readyCount = readyCount)
     }
 
     fun onForeground(scope: CoroutineScope) {
@@ -417,8 +527,11 @@ class BiliStore(
         if (!current.config.isReady || current.tasks.isEmpty() || current.checking) return
         val forceFresh = pendingFreshCheck
         if (!forceFresh && nowMs() - current.lastSyncAt < BiliRefs.FOREGROUND_SYNC_GAP_MS) return
-        pendingFreshCheck = false
-        scope.launch { refreshStatus() }
+        scope.launch {
+            refreshStatus().onSuccess {
+                pendingFreshCheck = false
+            }
+        }
     }
 
     fun openTask(bv: String, p: Int, scope: CoroutineScope) {
@@ -473,14 +586,13 @@ class BiliStore(
 
     private fun fetchDetailInternal(bv: String, p: Int, seq: Long, scope: CoroutineScope) {
         val cfg = _state.value.config
-        val skipAi = _state.value.config.hasSessdata && _state.value.skipAiSubtitle
         if (!cfg.isReady) {
             _state.update { it.copy(detailError = "请先配置总结服务地址") }
             return
         }
         _state.update { it.copy(detailLoading = true, detailStage = "正在读取总结…", detailError = null) }
         scope.launch {
-            val res = api.fetchSummaryStream(cfg, bv, p, skipAi) { stage ->
+            val res = api.fetchSummaryStream(cfg, bv, p, skipAi = false) { stage ->
                 if (detailSeq == seq) {
                     _state.update { it.copy(detailStage = stage) }
                 }
@@ -549,10 +661,15 @@ class BiliStore(
     }
 
     private fun hydrateTasksFromCache(rawTasks: List<BiliTask>): List<BiliTask> {
+        if (rawTasks.none { it.uploader.isBlank() || it.duration <= 0 }) {
+            return rawTasks
+        }
+        val cachedMap = storage.loadAllResults()
+        if (cachedMap.isEmpty()) return rawTasks
         var changed = false
         val hydrated = rawTasks.map { task ->
             if (task.uploader.isNotBlank() && task.duration > 0) return@map task
-            val cached = storage.loadResult(task.bv, task.p) ?: return@map task
+            val cached = cachedMap[task.key] ?: return@map task
             val nextUploader = task.uploader.ifBlank { cached.uploader }
             val nextDuration = if (task.duration > 0) task.duration else cached.duration
             if (nextUploader == task.uploader && nextDuration == task.duration) {

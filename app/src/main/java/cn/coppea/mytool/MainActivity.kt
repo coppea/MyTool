@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
         if (shared.isNotEmpty()) {
             container.publishSharedText(shared)
             intent.removeExtra(Intent.EXTRA_TEXT)
+            intent.clipData = null
         }
     }
 }
