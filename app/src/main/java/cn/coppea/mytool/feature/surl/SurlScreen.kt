@@ -31,7 +31,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -74,7 +73,6 @@ import ui.feice.mochi.list.MochiSwipeRow
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiCompactTitleScaffold
 import ui.feice.mochi.shape.MochiCapsule
-import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
 
@@ -281,10 +279,6 @@ fun SurlScreen(
                                             clipboardHelper.copy("short_url", shortUrl)
                                             toast.show("已复制", subtitle = shortUrl)
                                         }
-                                    },
-                                    onCopyOriginal = {
-                                        clipboardHelper.copy("original_url", link.url)
-                                        toast.show("已复制原链", subtitle = link.url)
                                     },
                                     onToggleExpand = toggleExpand,
                                 )
@@ -573,7 +567,6 @@ private fun SurlLinkRow(
     link: SurlLink,
     expanded: Boolean,
     onCopyShort: () -> Unit,
-    onCopyOriginal: () -> Unit,
     onToggleExpand: () -> Unit,
 ) {
     val cs = MochiTheme.colorScheme
@@ -630,7 +623,7 @@ private fun SurlLinkRow(
         }
 
         Row(
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = if (expanded) Alignment.Top else Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -638,11 +631,9 @@ private fun SurlLinkRow(
         ) {
             if (expanded) {
                 Text(
-                    text = "完整原网址（点击下方可复制）",
+                    text = link.url,
                     style = MochiTheme.textStyles.footnote,
-                    color = cs.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    color = cs.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -683,24 +674,6 @@ private fun SurlLinkRow(
                         tint = cs.onSurfaceVariant,
                     )
                 }
-            }
-        }
-
-        if (expanded) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .clip(MochiRoundedRectangle(10.dp))
-                    .background(cs.onSurface.copy(alpha = if (cs.isDark) 0.08f else 0.05f))
-                    .clickable(onClick = onCopyOriginal)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-            ) {
-                Text(
-                    text = link.url,
-                    style = MochiTheme.textStyles.footnote.copy(fontFamily = FontFamily.Monospace),
-                    color = cs.onSurface,
-                )
             }
         }
     }
