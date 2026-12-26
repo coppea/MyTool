@@ -323,6 +323,7 @@ fun GistScreen(
                 val docKey = state.doc?.id to state.activeFileName
                 var fieldValue by remember(docKey) { mutableStateOf(TextFieldValue(state.draftContent)) }
                 val undoStack = remember(docKey) { mutableStateListOf<String>() }
+                val redoStack = remember(docKey) { mutableStateListOf<String>() }
                 var lastEditMs by remember(docKey) { mutableLongStateOf(0L) }
                 val vScroll = rememberScrollState()
                 val hScroll = rememberScrollState()
@@ -444,6 +445,7 @@ fun GistScreen(
                                         undoStack.add(prevText)
                                     }
                                     lastEditMs = now
+                                    redoStack.clear()
                                     store.updateDraft(next.text)
                                 }
                             },
@@ -507,6 +509,10 @@ fun GistScreen(
                             MochiIconButton(
                                 onClick = {
                                     if (undoStack.isNotEmpty()) {
+                                        if (redoStack.size >= 80) {
+                                            redoStack.removeAt(0)
+                                        }
+                                        redoStack.add(fieldValue.text)
                                         val prev = undoStack.removeAt(undoStack.lastIndex)
                                         lastEditMs = 0L
                                         fieldValue = TextFieldValue(prev, selection = TextRange(prev.length))
@@ -519,6 +525,26 @@ fun GistScreen(
                                 modifier = Modifier.semantics { contentDescription = "撤销" },
                             ) {
                                 MochiLucideIcon("undo-2", size = 16.dp)
+                            }
+                            MochiIconButton(
+                                onClick = {
+                                    if (redoStack.isNotEmpty()) {
+                                        if (undoStack.size >= 80) {
+                                            undoStack.removeAt(0)
+                                        }
+                                        undoStack.add(fieldValue.text)
+                                        val next = redoStack.removeAt(redoStack.lastIndex)
+                                        lastEditMs = 0L
+                                        fieldValue = TextFieldValue(next, selection = TextRange(next.length))
+                                        store.updateDraft(next)
+                                    }
+                                },
+                                enabled = !state.isReadOnly && redoStack.isNotEmpty(),
+                                style = MochiButtonStyle.Tonal,
+                                size = 30.dp,
+                                modifier = Modifier.semantics { contentDescription = "重做" },
+                            ) {
+                                MochiLucideIcon("redo-2", size = 16.dp)
                             }
                             MochiChip(
                                 label = "换行",
