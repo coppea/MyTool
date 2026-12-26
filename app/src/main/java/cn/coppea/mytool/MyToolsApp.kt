@@ -101,7 +101,7 @@ fun MyToolsApp(container: AppContainer) {
                 entry<AppRoute.Home> {
                     HomeScreen(
                         features = FeatureRegistry.all,
-                        updateStore = container.updateStore,
+                        updater = container.appUpdater,
                         toast = toast,
                         onOpenFeature = { descriptor ->
                             nav.push(

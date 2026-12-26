@@ -23,10 +23,7 @@ import cn.coppea.mytool.feature.subs.SubsClient
 import cn.coppea.mytool.feature.subs.SubsStore
 import cn.coppea.mytool.feature.surl.SurlClient
 import cn.coppea.mytool.feature.surl.SurlStore
-import cn.coppea.mytool.feature.update.SharedPrefsUpdateLocalPrefs
-import cn.coppea.mytool.feature.update.SystemApkDownloader
-import cn.coppea.mytool.feature.update.UpdateClient
-import cn.coppea.mytool.feature.update.UpdateStore
+import cn.coppea.mytool.feature.update.AppUpdater
 import coil.ImageLoader
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -68,11 +65,9 @@ class AppContainer(context: Context) {
     val surlStore: SurlStore = SurlStore(secretStore, SurlClient(httpClient))
     val subsStore: SubsStore = SubsStore(secretStore, SubsClient(httpClient))
     private val appVersion: Pair<String, Int> = readAppVersion(appContext)
-    val updateStore: UpdateStore = UpdateStore(
-        secretStore = secretStore,
-        api = UpdateClient(httpClient),
-        downloader = SystemApkDownloader(appContext),
-        prefs = SharedPrefsUpdateLocalPrefs(appContext),
+    val appUpdater: AppUpdater = AppUpdater(
+        context = appContext,
+        baseClient = httpClient,
         localTag = appVersion.first,
         localVersionCode = appVersion.second,
     )
