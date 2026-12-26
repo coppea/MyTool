@@ -1,6 +1,5 @@
 package cn.coppea.mytool.feature.surl
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,11 +14,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,7 +63,7 @@ import ui.feice.mochi.basic.MochiTextFieldDefaults
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.mochiSheetBackdrop
-import ui.feice.mochi.basic.rememberMochiSheetState
+import ui.feice.mochi.basic.rememberSaveableMochiSheetState
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
 import ui.feice.mochi.list.MochiListDefaults
@@ -70,10 +71,11 @@ import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.list.MochiSwipeAction
 import ui.feice.mochi.list.MochiSwipeRow
+import ui.feice.mochi.list.mochiListSection
+import ui.feice.mochi.list.rows
 import ui.feice.mochi.navigation.MochiBackButton
-import ui.feice.mochi.navigation.MochiCompactTitleScaffold
+import ui.feice.mochi.navigation.MochiLazyCompactTitleScaffold
 import ui.feice.mochi.shape.MochiCapsule
-import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
 
 @Composable
@@ -86,24 +88,87 @@ fun SurlScreen(
 ) {
     val state by store.state.collectAsState()
     val scope = rememberCoroutineScope()
-    val createSheet = rememberMochiSheetState()
-    val editSheet = rememberMochiSheetState()
+    val createSheet = rememberSaveableMochiSheetState()
+    val editSheet = rememberSaveableMochiSheetState()
 
     var urlInput by rememberSaveable { mutableStateOf("") }
     var slugInput by rememberSaveable { mutableStateOf("") }
     var noteInput by rememberSaveable { mutableStateOf("") }
     var formError by remember { mutableStateOf<String?>(null) }
-    var editingLink by remember { mutableStateOf<SurlLink?>(null) }
+    var createErrorTick by remember { mutableIntStateOf(0) }
+    var editingSlug by rememberSaveable { mutableStateOf<String?>(null) }
     var editUrlInput by rememberSaveable { mutableStateOf("") }
     var editNoteInput by rememberSaveable { mutableStateOf("") }
     var editFormError by remember { mutableStateOf<String?>(null) }
+    var editErrorTick by remember { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<SurlLink?>(null) }
     var expandedSlugs by remember { mutableStateOf(setOf<String>()) }
+    var lastConfigKey by rememberSaveable { mutableStateOf("") }
 
-    LaunchedEffect(state.config.normalizedBase, state.config.apiToken) {
+    val editingLink = remember(state.items, editingSlug) {
+        editingSlug?.let { slug -> state.items.firstOrNull { it.slug == slug } }
+    }
+
+    val configKey = "${state.config.normalizedBase}|${state.config.apiToken}"
+    LaunchedEffect(configKey) {
+        if (lastConfigKey.isNotEmpty() && lastConfigKey != configKey) {
+            query = ""
+            expandedSlugs = emptySet()
+            editingSlug = null
+            editFormError = null
+        }
+        lastConfigKey = configKey
         if (state.config.isReady) {
             store.loadInitialIfNeeded()
+        }
+    }
+
+    val submitCreate: () -> Unit = {
+        if (!state.creating && urlInput.isNotBlank()) {
+            scope.launch {
+                val result = store.create(urlInput, slugInput, noteInput)
+                result.onSuccess { link ->
+                    val fullShort = state.config.shortUrlOf(link.slug)
+                    if (fullShort.isNotBlank()) {
+                        clipboardHelper.copy("short_url", fullShort)
+                    }
+                    urlInput = ""
+                    slugInput = ""
+                    noteInput = ""
+                    formError = null
+                    createSheet.hide()
+                    toast.show("已生成并复制", subtitle = fullShort.ifBlank { link.slug })
+                }.onFailure { err ->
+                    formError = err.message ?: "生成失败"
+                    createErrorTick++
+                }
+            }
+        }
+    }
+
+    val submitEdit: (SurlLink) -> Unit = { editing ->
+        val hasChanges = editUrlInput.trim() != editing.url || editNoteInput.trim() != editing.note
+        if (!state.updating && editUrlInput.isNotBlank() && hasChanges) {
+            scope.launch {
+                val result = store.update(editing.slug, editUrlInput, editNoteInput)
+                result.onSuccess { updated ->
+                    editFormError = null
+                    editSheet.hide()
+                    toast.show("已更新", subtitle = "/${updated.slug}")
+                }.onFailure { err ->
+                    if (err is SurlApiException && err.status == 404) {
+                        editFormError = null
+                        expandedSlugs = expandedSlugs - editing.slug
+                        editingSlug = null
+                        editSheet.hide()
+                        toast.show("更新失败", subtitle = err.message)
+                    } else {
+                        editFormError = err.message ?: "保存失败"
+                        editErrorTick++
+                    }
+                }
+            }
         }
     }
 
@@ -120,13 +185,17 @@ fun SurlScreen(
         }
     }
 
+    val cs = MochiTheme.colorScheme
+    val blue = MochiPalette.Blue.resolve(cs.isDark)
+    val red = MochiPalette.Red.resolve(cs.isDark)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .mochiSheetBackdrop(createSheet)
             .mochiSheetBackdrop(editSheet),
     ) {
-        MochiCompactTitleScaffold(
+        MochiLazyCompactTitleScaffold(
             title = "短链",
             navigationIcon = { MochiBackButton(history = backTitle) },
             actions = {
@@ -163,7 +232,7 @@ fun SurlScreen(
                     }
                 }
             },
-            searchBar = if (state.config.isReady && state.items.isNotEmpty()) {
+            searchBar = if (state.config.isReady && (state.items.isNotEmpty() || query.isNotEmpty())) {
                 {
                     MochiSearchBar(
                         query = query,
@@ -180,32 +249,36 @@ fun SurlScreen(
                 null
             },
         ) {
-            val cs = MochiTheme.colorScheme
             if (!state.config.isReady) {
-                MochiEmptyState(
-                    title = state.configError ?: "尚未配置短链服务",
-                    message = "在设置中填写服务地址与 API Token 后即可生成和管理短链。",
-                    icon = { MochiLucideIcon("link", size = 34.dp, tint = cs.primary) },
-                    action = {
-                        MochiButton(onClick = onOpenSettings) {
-                            Text("前往设置")
-                        }
-                    },
-                    modifier = Modifier.padding(top = 48.dp),
-                )
-                return@MochiCompactTitleScaffold
+                item(key = "unconfigured") {
+                    MochiEmptyState(
+                        title = state.configError ?: "尚未配置短链服务",
+                        message = "在设置中填写服务地址与 API Token 后即可生成和管理短链。",
+                        icon = { MochiLucideIcon("link", size = 34.dp, tint = cs.primary) },
+                        action = {
+                            MochiButton(onClick = onOpenSettings) {
+                                Text("前往设置")
+                            }
+                        },
+                        modifier = Modifier.padding(top = 48.dp),
+                    )
+                }
+                return@MochiLazyCompactTitleScaffold
             }
 
             if (state.loaded && state.listError != null && state.items.isNotEmpty()) {
-                Text(
-                    text = "刷新失败（${state.listError}），以下为上次读取的结果。",
-                    style = MochiTheme.textStyles.footnote,
-                    color = MochiPalette.Amber.resolve(cs.isDark),
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                )
+                item(key = "refresh-error") {
+                    Text(
+                        text = "刷新失败（${state.listError}），以下为上次读取的结果。",
+                        style = MochiTheme.textStyles.footnote,
+                        color = MochiPalette.Amber.resolve(cs.isDark),
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
             }
 
-            MochiListSection(
+            mochiListSection(
+                key = "history",
                 header = if (state.items.isNotEmpty()) "历史记录（${filteredItems.size}）" else "历史记录",
                 footer = when {
                     filteredItems.isNotEmpty() && state.nextCursor != null && query.isNotBlank() ->
@@ -217,32 +290,38 @@ fun SurlScreen(
             ) {
                 when {
                     state.loading && state.items.isEmpty() -> {
-                        MochiListRow(title = "正在加载短链…", loading = true)
+                        row(key = "loading") {
+                            MochiListRow(title = "正在加载短链…", loading = true)
+                        }
                     }
 
                     state.listError != null && state.items.isEmpty() -> {
-                        MochiListRow(
-                            title = "加载失败",
-                            subtitle = state.listError,
-                        )
-                        MochiListButton(
-                            text = "重试",
-                            centered = true,
-                            onClick = { scope.launch { store.refresh() } },
-                        )
+                        row(key = "error") {
+                            MochiListRow(
+                                title = "加载失败",
+                                subtitle = state.listError,
+                            )
+                        }
+                        row(key = "retry") {
+                            MochiListButton(
+                                text = "重试",
+                                centered = true,
+                                onClick = { scope.launch { store.refresh() } },
+                            )
+                        }
                     }
 
                     filteredItems.isEmpty() -> {
-                        MochiListRow(
-                            title = if (query.isNotBlank()) "没有匹配的短链" else "暂无短链记录",
-                            subtitle = if (query.isNotBlank()) "换个关键词试试" else "点击右上角 + 生成第一条短链",
-                        )
+                        row(key = "empty") {
+                            MochiListRow(
+                                title = if (query.isNotBlank()) "没有匹配的短链" else "暂无短链记录",
+                                subtitle = if (query.isNotBlank()) "换个关键词试试" else "点击右上角 + 生成第一条短链",
+                            )
+                        }
                     }
 
                     else -> {
-                        val blue = MochiPalette.Blue.resolve(cs.isDark)
-                        val red = MochiPalette.Red.resolve(cs.isDark)
-                        filteredItems.forEach { link ->
+                        rows(filteredItems, key = { it.slug }) { link ->
                             val shortUrl = state.config.shortUrlOf(link.slug)
                             val isExpanded = link.slug in expandedSlugs
                             val toggleExpand = {
@@ -252,11 +331,17 @@ fun SurlScreen(
                                     expandedSlugs + link.slug
                                 }
                             }
+                            val deleteAction = MochiSwipeAction(
+                                label = "删除",
+                                color = red,
+                                onClick = { pendingDelete = link },
+                                icon = { tint -> MochiLucideIcon("trash-2", size = 18.dp, tint = tint) },
+                            )
                             val editAction = MochiSwipeAction(
                                 label = "编辑",
                                 color = blue,
                                 onClick = {
-                                    editingLink = link
+                                    editingSlug = link.slug
                                     editUrlInput = link.url
                                     editNoteInput = link.note
                                     editFormError = null
@@ -264,13 +349,10 @@ fun SurlScreen(
                                 },
                                 icon = { tint -> MochiLucideIcon("pencil", size = 18.dp, tint = tint) },
                             )
-                            val deleteAction = MochiSwipeAction(
-                                label = "删除",
-                                color = red,
-                                onClick = { pendingDelete = link },
-                                icon = { tint -> MochiLucideIcon("trash-2", size = 18.dp, tint = tint) },
-                            )
-                            MochiSwipeRow(actions = listOf(editAction, deleteAction)) {
+                            MochiSwipeRow(
+                                actions = listOf(deleteAction, editAction),
+                                fullSwipe = false,
+                            ) {
                                 SurlLinkRow(
                                     link = link,
                                     expanded = isExpanded,
@@ -286,29 +368,30 @@ fun SurlScreen(
                         }
 
                         if (state.nextCursor != null && query.isBlank()) {
-                            MochiListButton(
-                                text = if (state.loadingMore) "正在加载更多…" else "加载更多",
-                                centered = true,
-                                onClick = {
-                                    scope.launch {
-                                        store.loadMore()
-                                            .onFailure { err ->
-                                                toast.show("加载更多失败", subtitle = err.message)
-                                            }
-                                    }
-                                },
-                            )
+                            row(key = "load-more") {
+                                MochiListButton(
+                                    text = if (state.loadingMore) "正在加载更多…" else "加载更多",
+                                    centered = true,
+                                    onClick = {
+                                        scope.launch {
+                                            store.loadMore()
+                                                .onFailure { err ->
+                                                    toast.show("加载更多失败", subtitle = err.message)
+                                                }
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        MochiSheet(state = createSheet) {
-            val cs = MochiTheme.colorScheme
-            val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
-            val sheetListColors = MochiListDefaults.colors(container = cardBg)
-
+        MochiSheet(
+            state = createSheet,
+            onDismiss = { formError = null },
+        ) {
             MochiSheetHeader(
                 title = "新建短链",
                 actions = {
@@ -333,10 +416,12 @@ fun SurlScreen(
                         },
                         placeholder = "输入或粘贴 https:// 长链接",
                         error = formError,
+                        shakeTrigger = createErrorTick.takeIf { it > 0 && formError != null },
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Uri,
                             imeAction = ImeAction.Done,
                         ),
+                        keyboardActions = KeyboardActions(onDone = { submitCreate() }),
                         trailing = {
                             MochiIconButton(
                                 onClick = {
@@ -357,48 +442,33 @@ fun SurlScreen(
                         },
                     )
 
-                    MochiListSection(
-                        header = "可选信息",
-                        colors = sheetListColors,
-                    ) {
+                    MochiListSection(header = "可选信息") {
                         MochiListTextFieldRow(
                             label = "短码",
                             value = slugInput,
                             onValueChange = {
-                                slugInput = it
-                                formError = null
+                                if (it.length <= 32) {
+                                    slugInput = it
+                                    formError = null
+                                }
                             },
                             placeholder = "留空自动生成",
                         )
                         MochiListTextFieldRow(
                             label = "备注",
                             value = noteInput,
-                            onValueChange = { noteInput = it },
+                            onValueChange = {
+                                if (it.length <= 200) {
+                                    noteInput = it
+                                    formError = null
+                                }
+                            },
                             placeholder = "方便日后检索",
                         )
                     }
 
                     MochiButton(
-                        onClick = {
-                            if (state.creating) return@MochiButton
-                            scope.launch {
-                                val result = store.create(urlInput, slugInput, noteInput)
-                                result.onSuccess { link ->
-                                    val fullShort = state.config.shortUrlOf(link.slug)
-                                    if (fullShort.isNotBlank()) {
-                                        clipboardHelper.copy("short_url", fullShort)
-                                    }
-                                    urlInput = ""
-                                    slugInput = ""
-                                    noteInput = ""
-                                    formError = null
-                                    createSheet.hide()
-                                    toast.show("已生成并复制", subtitle = fullShort.ifBlank { link.slug })
-                                }.onFailure { err ->
-                                    formError = err.message ?: "生成失败"
-                                }
-                            }
-                        },
+                        onClick = submitCreate,
                         enabled = !state.creating && urlInput.isNotBlank(),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -416,11 +486,14 @@ fun SurlScreen(
         }
 
         val editing = editingLink
-        MochiSheet(state = editSheet) {
+        MochiSheet(
+            state = editSheet,
+            onDismiss = {
+                editingSlug = null
+                editFormError = null
+            },
+        ) {
             if (editing != null) {
-                val cs = MochiTheme.colorScheme
-                val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
-                val sheetListColors = MochiListDefaults.colors(container = cardBg)
                 val hasChanges = editUrlInput.trim() != editing.url || editNoteInput.trim() != editing.note
 
                 MochiSheetHeader(
@@ -447,10 +520,12 @@ fun SurlScreen(
                             },
                             placeholder = "输入或粘贴 https:// 长链接",
                             error = editFormError,
+                            shakeTrigger = editErrorTick.takeIf { it > 0 && editFormError != null },
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Uri,
                                 imeAction = ImeAction.Done,
                             ),
+                            keyboardActions = KeyboardActions(onDone = { submitEdit(editing) }),
                             trailing = {
                                 MochiIconButton(
                                     onClick = {
@@ -471,10 +546,7 @@ fun SurlScreen(
                             },
                         )
 
-                        MochiListSection(
-                            header = "短链信息",
-                            colors = sheetListColors,
-                        ) {
+                        MochiListSection(header = "短链信息") {
                             MochiListRow(
                                 title = "短码",
                                 subtitle = "创建后不可修改",
@@ -490,33 +562,17 @@ fun SurlScreen(
                                 label = "备注",
                                 value = editNoteInput,
                                 onValueChange = {
-                                    editNoteInput = it
-                                    editFormError = null
+                                    if (it.length <= 200) {
+                                        editNoteInput = it
+                                        editFormError = null
+                                    }
                                 },
                                 placeholder = "方便日后检索",
                             )
                         }
 
                         MochiButton(
-                            onClick = {
-                                if (state.updating || !hasChanges) return@MochiButton
-                                scope.launch {
-                                    val result = store.update(editing.slug, editUrlInput, editNoteInput)
-                                    result.onSuccess { updated ->
-                                        editFormError = null
-                                        editSheet.hide()
-                                        toast.show("已更新", subtitle = "/${updated.slug}")
-                                    }.onFailure { err ->
-                                        if (err is SurlApiException && err.status == 404) {
-                                            editFormError = null
-                                            editSheet.hide()
-                                            toast.show("更新失败", subtitle = err.message)
-                                        } else {
-                                            editFormError = err.message ?: "保存失败"
-                                        }
-                                    }
-                                }
-                            },
+                            onClick = { submitEdit(editing) },
                             enabled = !state.updating && editUrlInput.isNotBlank() && hasChanges,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -577,16 +633,15 @@ private fun SurlLinkRow(
     val canExpand = isOverflowing || expanded
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(MochiListDefaults.SupportingTextGap),
         modifier = Modifier
             .fillMaxWidth()
-            .background(MochiDefaults.groupedContainer())
-            .animateContentSize()
+            .heightIn(min = MochiListDefaults.RowMinHeight)
             .combinedClickable(
                 onClick = onCopyShort,
                 onLongClick = if (canExpand) onToggleExpand else null,
             )
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = MochiListDefaults.RowPadding, vertical = 12.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

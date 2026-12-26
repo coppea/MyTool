@@ -3,6 +3,8 @@ package cn.coppea.mytool.feature.surl
 import cn.coppea.mytool.core.security.EncryptingSecretStore
 import cn.coppea.mytool.core.security.KeyValueBackend
 import cn.coppea.mytool.core.security.SecretCrypto
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -261,5 +263,73 @@ class SurlConfigTest {
         assertFalse(store.state.value.loadingMore)
         assertEquals(listOf(existing), store.state.value.items)
         assertEquals("boom", store.state.value.nextCursor)
+    }
+
+    @Test
+    fun storeValidatesUrlSlugAndNoteLocally() = runTest {
+        val secrets = EncryptingSecretStore(TestCrypto(), MemoryBackend())
+        val api = FakeSurlApi()
+        val store = SurlStore(secrets, api)
+        assertTrue(store.saveConfig("https://o9o.cn", "secret-token").isSuccess)
+
+        // Self-host URL rejected
+        val selfUrl = store.create("https://o9o.cn/abc", "ok1", "")
+        assertTrue(selfUrl.isFailure)
+        assertTrue(selfUrl.exceptionOrNull()!!.message!!.contains("自身域名"))
+
+        // Reserved & invalid slug rejected; uppercase normalized to lowercase
+        assertTrue(store.create("https://kotlinlang.org", "api", "").isFailure)
+        assertTrue(store.create("https://kotlinlang.org", "bad-slug", "").isFailure)
+        assertTrue(store.create("https://kotlinlang.org", "a".repeat(33), "").isFailure)
+        val upper = store.create("https://kotlinlang.org", "My_Slug1", "备注").getOrThrow()
+        assertEquals("my_slug1", upper.slug)
+
+        // Note > 200 chars rejected on create & update
+        assertTrue(store.create("https://kotlinlang.org", "ok2", "n".repeat(201)).isFailure)
+        assertTrue(store.update("my_slug1", "https://kotlinlang.org", "n".repeat(201)).isFailure)
+
+        // URL > 2048 chars rejected
+        val longUrl = "https://kotlinlang.org/" + "a".repeat(2050)
+        assertTrue(store.create(longUrl, "ok3", "").isFailure)
+        assertTrue(store.update("my_slug1", longUrl, "").isFailure)
+    }
+
+    @Test
+    fun storeDiscardsStaleRefreshAfterConfigChange() = runTest {
+        val secrets = EncryptingSecretStore(TestCrypto(), MemoryBackend())
+        val gate = CompletableDeferred<Unit>()
+        val racingApi = object : SurlApi {
+            override suspend fun createShort(config: SurlConfig, url: String, slug: String, note: String): SurlLink =
+                error("unused")
+
+            override suspend fun listShort(config: SurlConfig, limit: Int, cursor: String?): SurlListResponse {
+                if (config.normalizedBase == "https://old.example") {
+                    gate.await()
+                    return SurlListResponse(items = listOf(SurlLink(slug = "old1", url = "https://a.example")))
+                }
+                return SurlListResponse(items = listOf(SurlLink(slug = "new1", url = "https://b.example")))
+            }
+
+            override suspend fun updateShort(config: SurlConfig, slug: String, url: String, note: String): SurlLink =
+                error("unused")
+
+            override suspend fun deleteShort(config: SurlConfig, slug: String) = Unit
+        }
+
+        val store = SurlStore(secrets, racingApi)
+        assertTrue(store.saveConfig("https://old.example", "tok1").isSuccess)
+
+        val oldRefresh = launch { store.refresh() }
+        // Advance until old refresh is suspended on gate
+        kotlinx.coroutines.yield()
+
+        assertTrue(store.saveConfig("https://new.example", "tok2").isSuccess)
+        store.refresh()
+        assertEquals(listOf("new1"), store.state.value.items.map { it.slug })
+
+        gate.complete(Unit)
+        oldRefresh.join()
+        assertEquals(listOf("new1"), store.state.value.items.map { it.slug })
+        assertFalse(store.state.value.loading)
     }
 }

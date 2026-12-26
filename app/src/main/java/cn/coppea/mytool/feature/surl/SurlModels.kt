@@ -80,7 +80,6 @@ data class SurlUiState(
     val creating: Boolean = false,
     val updating: Boolean = false,
     val listError: String? = null,
-    val lastCreated: SurlLink? = null,
 )
 
 object SurlVisuals {
@@ -89,12 +88,14 @@ object SurlVisuals {
     private val SAME_YEAR_FMT = DateTimeFormatter.ofPattern("M/d", Locale.ROOT)
     private val CROSS_YEAR_FMT = DateTimeFormatter.ofPattern("yy/M/d", Locale.ROOT)
 
-    fun extractHost(url: String): String =
+    fun extractRawHost(url: String): String =
         runCatching { URI(url.trim()).host }
             .getOrNull()
             ?.lowercase(Locale.ROOT)
-            ?.removePrefix("www.")
             .orEmpty()
+
+    fun extractHost(url: String): String =
+        extractRawHost(url).removePrefix("www.")
 
     fun displayTitle(link: SurlLink): String =
         link.note.trim().ifEmpty { extractHost(link.url).ifEmpty { link.slug } }
