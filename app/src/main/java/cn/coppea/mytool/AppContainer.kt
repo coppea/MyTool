@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
 import cn.coppea.mytool.core.network.HttpClientFactory
-import cn.coppea.mytool.core.registry.FeatureOrderStore
 import cn.coppea.mytool.core.security.AndroidKeystoreSecretStore
 import cn.coppea.mytool.core.security.SecretStore
 import cn.coppea.mytool.core.ui.ClipboardHelper
@@ -46,7 +45,6 @@ class AppContainer(context: Context) {
     private val _sharedEvents = MutableStateFlow<SharedTextEvent?>(null)
     val sharedEvents: StateFlow<SharedTextEvent?> = _sharedEvents.asStateFlow()
 
-    val featureOrderStore: FeatureOrderStore = FeatureOrderStore(appContext)
     val secretStore: SecretStore = AndroidKeystoreSecretStore(appContext)
     val clipboardHelper: ClipboardHelper = ClipboardHelper(appContext)
     val httpClient: OkHttpClient = HttpClientFactory.createDefaultClient()

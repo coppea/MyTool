@@ -5,5 +5,4 @@ data class FeatureDescriptor(
     val title: String,
     val subtitle: String,
     val iconName: String,
-    val defaultSpan: Int = 1,
 )

@@ -4,7 +4,7 @@
 
 ## 架构原则
 
-- **首页极简零打扰**：首页仅渲染本地注册表 `FeatureRegistry` 中的工具卡片（支持 `MochiEditableGrid` 长按拖拽排序与调宽），底部展示同源构建版本号；开启「启动时自动检查并下载」时冷启动匿名检查公开仓库最新版本（Token 可选，仅用于提升 GitHub API 限流额度）。
+- **首页极简零打扰**：首页仅渲染本地注册表 `FeatureRegistry` 中的工具卡片（固定双列等宽卡片网格），底部展示同源构建版本号；开启「启动时自动检查并下载」时冷启动匿名检查公开仓库最新版本（Token 可选，仅用于提升 GitHub API 限流额度）。
 - **按功能纵向切片**：每个工具独立位于 `feature/<name>/` 包，自报功能页与独立设置页；顶栏并排多操作统一采用 Mochi 0.7.0 融合玻璃 `MochiBarGroup`。
 - **凭据强隔离、绝不降级明文**：基于原生 Android Keystore (`AES/GCM/NoPadding`) 按 `featureId` 隔离命名空间；Keystore 不可用时抛 `SecureStorageUnavailable`，密文损坏抛 `StoreCorrupt`，多字段写入走 `writeAtomic` 回滚。
 - **仓库零硬编码密钥/域名**：`LeakGuardTest` 在每次 CI 单测中扫描 `src/main`，禁止内置 Token 前缀与私钥头（可通过环境变量 `MYTOOL_LEAK_GUARD_EXTRA` 传入逗号分隔的额外敏感词）。

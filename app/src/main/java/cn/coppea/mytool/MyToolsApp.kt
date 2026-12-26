@@ -3,8 +3,6 @@ package cn.coppea.mytool
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import cn.coppea.mytool.core.navigation.AppRoute
 import cn.coppea.mytool.core.registry.FeatureId
@@ -39,9 +37,6 @@ import ui.feice.mochi.navigation.typed.rememberMochiTypedNavigator
 
 @Composable
 fun MyToolsApp(container: AppContainer) {
-    val features by container.featureOrderStore.order.collectAsState()
-    val spans by container.featureOrderStore.spans.collectAsState()
-
     MyToolsTheme {
         val nav = rememberMochiTypedNavigator(AppRoute.Home)
         val toast = rememberMochiToastState()
@@ -105,12 +100,9 @@ fun MyToolsApp(container: AppContainer) {
             ) {
                 entry<AppRoute.Home> {
                     HomeScreen(
-                        features = features,
-                        spans = spans,
+                        features = FeatureRegistry.all,
                         updateStore = container.updateStore,
                         toast = toast,
-                        onMoveFeature = { from, to -> container.featureOrderStore.move(from, to) },
-                        onSpanChange = { feature, span -> container.featureOrderStore.setSpan(feature.id, span) },
                         onOpenFeature = { descriptor ->
                             nav.push(
                                 AppRoute.Feature(descriptor.id.key),

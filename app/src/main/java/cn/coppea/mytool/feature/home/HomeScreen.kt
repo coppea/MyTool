@@ -1,71 +1,61 @@
 package cn.coppea.mytool.feature.home
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cn.coppea.mytool.core.registry.FeatureDescriptor
-import cn.coppea.mytool.core.ui.MochiIconTileShape
 import cn.coppea.mytool.core.ui.MochiPalette
 import cn.coppea.mytool.feature.update.AutoDownloadAction
 import cn.coppea.mytool.feature.update.UpdateApiException
 import cn.coppea.mytool.feature.update.UpdateSheet
 import cn.coppea.mytool.feature.update.UpdateStore
 import cn.coppea.mytool.feature.update.UpdateVerdict
-import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
-import ui.feice.mochi.basic.MochiBarIconButton
+import ui.feice.mochi.basic.MochiSurface
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.mochiSheetBackdrop
 import ui.feice.mochi.basic.rememberMochiSheetState
-import ui.feice.mochi.effect.content.MochiMorphIcon
 import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.icons.rememberMochiLucideIcon
-import ui.feice.mochi.list.MochiEditableGrid
 import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.navigation.MochiLargeTitleScaffold
 import ui.feice.mochi.navigation.mochiNavSource
+import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
+
+private val TileShape = MochiRoundedRectangle(MochiListDefaults.SectionCorner)
+private val TileHeight = 112.dp
+private val GridSpacing = 12.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     features: List<FeatureDescriptor>,
-    spans: Map<String, Int>,
     updateStore: UpdateStore,
     toast: MochiToastState,
-    onMoveFeature: (from: Int, to: Int) -> Unit,
-    onSpanChange: (FeatureDescriptor, Int) -> Unit,
     onOpenFeature: (FeatureDescriptor) -> Unit,
 ) {
-    val scrollState = rememberScrollState()
-    var editingOrder by rememberSaveable { mutableStateOf(false) }
     val updateSheet = rememberMochiSheetState()
     val updateState by updateStore.state.collectAsState()
     val scope = rememberCoroutineScope()
@@ -102,39 +92,30 @@ fun HomeScreen(
     ) {
         MochiLargeTitleScaffold(
             title = "我的工具",
-            subtitle = if (editingOrder) "拖动排序或调整卡片宽度" else null,
-            scrollState = scrollState,
-            actions = {
-                val editIconName = if (editingOrder) "check" else "pencil"
-                val editIconVector = rememberMochiLucideIcon(editIconName)
-                MochiBarIconButton(
-                    onClick = { editingOrder = !editingOrder },
-                    modifier = Modifier.semantics {
-                        contentDescription = if (editingOrder) "完成编辑" else "整理工具"
-                    },
-                    navId = "home.edit",
-                    contentKey = editIconName,
-                ) {
-                    if (editIconVector != null) {
-                        MochiMorphIcon(editIconVector)
-                    } else {
-                        MochiLucideIcon(editIconName)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(GridSpacing),
+            ) {
+                features.chunked(2).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(GridSpacing),
+                    ) {
+                        rowItems.forEach { feature ->
+                            FeatureTile(
+                                feature = feature,
+                                onClick = { onOpenFeature(feature) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(TileHeight),
+                            )
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
-            },
-        ) {
-            MochiEditableGrid(
-                items = features.toImmutableList(),
-                key = { it.id.key },
-                onMove = onMoveFeature,
-                editing = editingOrder,
-                span = { feature -> spans[feature.id.key] ?: feature.defaultSpan },
-                onSpanChange = onSpanChange,
-                onItemClick = if (editingOrder) null else ({ feature -> onOpenFeature(feature) }),
-                scrollState = scrollState,
-                rowHeight = 112.dp,
-            ) { feature, actualSpan ->
-                FeatureTile(feature = feature, actualSpan = actualSpan)
             }
 
             Box(
@@ -200,63 +181,22 @@ fun HomeScreen(
 @Composable
 private fun FeatureTile(
     feature: FeatureDescriptor,
-    actualSpan: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val containerColor = MochiDefaults.groupedContainer()
-    val tileModifier = Modifier
-        .fillMaxSize()
-        .mochiNavSource("tool-${feature.id.key}", MochiListDefaults.SectionCorner, containerColor)
-        .padding(MochiDefaults.PageHorizontalPadding)
-
-    if (actualSpan >= 2) {
-        Row(
-            modifier = tileModifier,
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(MochiIconTileShape)
-                    .background(MochiTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                MochiLucideIcon(
-                    name = feature.iconName,
-                    size = 24.dp,
-                    tint = MochiTheme.colorScheme.onPrimaryContainer,
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = feature.title,
-                    style = MochiTheme.textStyles.headlineSmall,
-                    color = MochiTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = feature.subtitle,
-                    style = MochiTheme.textStyles.footnote,
-                    color = MochiTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            MochiLucideIcon(
-                name = "chevron-right",
-                size = 18.dp,
-                tint = MochiTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    } else {
+    MochiSurface(
+        modifier = modifier,
+        shape = TileShape,
+        color = containerColor,
+        contentColor = MochiTheme.colorScheme.onSurface,
+        onClick = onClick,
+    ) {
         Column(
-            modifier = tileModifier,
+            modifier = Modifier
+                .fillMaxSize()
+                .mochiNavSource("tool-${feature.id.key}", MochiListDefaults.SectionCorner, containerColor)
+                .padding(MochiDefaults.PageHorizontalPadding),
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.Start,
         ) {
