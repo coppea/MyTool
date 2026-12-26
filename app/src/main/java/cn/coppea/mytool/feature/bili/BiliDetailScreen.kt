@@ -240,7 +240,7 @@ fun BiliDetailScreen(
                 if (result.subtitleStatus == "expired") {
                     item(key = "notice-expired") {
                         InlineBanner(
-                            text = "B 站登录态已过期，本次改用语音识别，请到设置页更新 SESSDATA。",
+                            text = "B 站登录态已过期，本次改用语音识别，请更新后端 SESSDATA。",
                             tint = red,
                         )
                     }

@@ -207,31 +207,29 @@ fun BiliScreen(
                     }
                 }
 
-                if (state.config.hasSessdata) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        MochiChip(
-                            label = "不用 AI 字幕",
-                            selected = state.skipAiSubtitle,
-                            showCheck = true,
-                            enabled = !state.submitting,
-                            onClick = { store.setSkipAiSubtitle(!state.skipAiSubtitle) },
-                        )
-                        Text(
-                            text = if (state.skipAiSubtitle) {
-                                "跳过字幕走语音识别 · 提交后自动关闭"
-                            } else {
-                                "默认优先读 B 站字幕"
-                            },
-                            style = MochiTheme.textStyles.footnote,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    MochiChip(
+                        label = "不用 AI 字幕",
+                        selected = state.skipAiSubtitle,
+                        showCheck = true,
+                        enabled = !state.submitting,
+                        onClick = { store.setSkipAiSubtitle(!state.skipAiSubtitle) },
+                    )
+                    Text(
+                        text = if (state.skipAiSubtitle) {
+                            "跳过字幕走语音识别 · 提交后自动关闭"
+                        } else {
+                            "默认优先读 B 站字幕"
+                        },
+                        style = MochiTheme.textStyles.footnote,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
 
                 if (!state.submitError.isNullOrBlank()) {

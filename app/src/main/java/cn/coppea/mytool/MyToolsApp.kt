@@ -14,7 +14,6 @@ import cn.coppea.mytool.core.ui.BaseTokenSettingsScreen
 import cn.coppea.mytool.feature.bili.BiliDetailScreen
 import cn.coppea.mytool.feature.bili.BiliRefs
 import cn.coppea.mytool.feature.bili.BiliScreen
-import cn.coppea.mytool.feature.bili.BiliSettingsScreen
 import cn.coppea.mytool.feature.ghpic.GhpicScreen
 import cn.coppea.mytool.feature.ghpic.GhpicSettingsScreen
 import cn.coppea.mytool.feature.gist.GistScreen
@@ -189,12 +188,25 @@ fun MyToolsApp(container: AppContainer) {
                     val descriptor = FeatureRegistry.byKey(route.featureKey)
                     when (descriptor?.id) {
                         null -> UnavailableRouteScreen(backTitle = backTitle)
-                        FeatureId.BILI -> BiliSettingsScreen(
-                            store = container.biliStore,
-                            toast = toast,
-                            backTitle = backTitle,
-                            onSaved = { nav.pop() },
-                        )
+                        FeatureId.BILI -> {
+                            val state by container.biliStore.state.collectAsState()
+                            BaseTokenSettingsScreen(
+                                title = "B 站总结设置",
+                                saveNavId = "bili.save",
+                                savedBase = state.config.base,
+                                savedToken = state.config.apiToken,
+                                sectionFooter = "公网地址仅支持 https://，本机或内网可使用 http://。凭据仅加密保存在本机 Android Keystore 中。",
+                                tokenPlaceholder = "API Token",
+                                saveSuccessMessage = "已保存总结配置",
+                                clearDialogTitle = "清除 B 站总结配置？",
+                                clearSuccessMessage = "已清除总结配置",
+                                toast = toast,
+                                backTitle = backTitle,
+                                onSave = { b, t -> container.biliStore.saveConfig(b, t) },
+                                onClear = { container.biliStore.clearConfig() },
+                                onSaved = { nav.pop() },
+                            )
+                        }
                         FeatureId.SUBS -> {
                             val state by container.subsStore.state.collectAsState()
                             BaseTokenSettingsScreen(

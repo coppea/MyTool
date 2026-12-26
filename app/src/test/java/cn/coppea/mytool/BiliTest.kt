@@ -8,7 +8,6 @@ import cn.coppea.mytool.feature.bili.BiliClient
 import cn.coppea.mytool.feature.bili.BiliConfig
 import cn.coppea.mytool.feature.bili.BiliInlineSpan
 import cn.coppea.mytool.feature.bili.BiliLocalStorage
-import cn.coppea.mytool.feature.bili.BiliLoginCheckResult
 import cn.coppea.mytool.feature.bili.BiliMarkdown
 import cn.coppea.mytool.feature.bili.BiliMdBlock
 import cn.coppea.mytool.feature.bili.BiliRef
@@ -312,22 +311,13 @@ class BiliTest {
         // Config requires both valid base URL and non-blank token
         assertFalse(BiliConfig(base = "https://bili.example.com", apiToken = "").isReady)
         assertTrue(BiliConfig(base = "https://bili.example.com", apiToken = "tok").isReady)
-        assertTrue(store.saveConfig("", "tok", "").isFailure)
-        assertTrue(store.saveConfig("https://bili.example.com", "   ", "").isFailure)
+        assertTrue(store.saveConfig("", "tok").isFailure)
+        assertTrue(store.saveConfig("https://bili.example.com", "   ").isFailure)
 
         // Rejects insecure public http
-        assertTrue(store.saveConfig("http://public.example.com", "tok", "").isFailure)
-        assertTrue(store.saveConfig("https://bili.example.com", "tok", "").isSuccess)
+        assertTrue(store.saveConfig("http://public.example.com", "tok").isFailure)
+        assertTrue(store.saveConfig("https://bili.example.com", "tok").isSuccess)
         assertTrue(store.state.value.config.isReady)
-        assertFalse(store.state.value.config.hasSessdata)
-
-        // Without SESSDATA, skipAiSubtitle cannot be enabled
-        store.setSkipAiSubtitle(true)
-        assertFalse(store.state.value.skipAiSubtitle)
-
-        // Enabling SESSDATA allows skipAiSubtitle
-        assertTrue(store.saveConfig("https://bili.example.com", "tok", "sess").isSuccess)
-        assertTrue(store.state.value.config.hasSessdata)
 
         // Empty and non-Bili texts fail without calling API
         assertFalse(store.submitFromText("   ").ok)
@@ -381,7 +371,7 @@ class BiliTest {
         val storage = FakeLocalStorage()
         val api = FakeBiliApi()
         val store = BiliStore(secretStore, api, storage, nowMs = { 5000L }, backgroundScope = backgroundScope)
-        store.saveConfig("https://bili.example.com", "tok", "")
+        store.saveConfig("https://bili.example.com", "tok")
 
         val cached = BiliSummaryResult(
             bv = "BV1TestDemo1",
@@ -499,7 +489,7 @@ class BiliTest {
             nowMs = { 10_000L },
             backgroundScope = backgroundScope,
         )
-        store.saveConfig("https://bili.example.com", "tok", "sess")
+        store.saveConfig("https://bili.example.com", "tok")
         store.setSkipAiSubtitle(true)
 
         // 1. Temporary short link failure reports submitError and preserves skipAiSubtitle for retry
@@ -546,7 +536,7 @@ class BiliTest {
         storage.saveTasks(listOf(existingReady))
 
         val store = BiliStore(secretStore, api, storage, nowMs = { 9000L }, backgroundScope = backgroundScope)
-        store.saveConfig("https://bili.example.com", "tok", "")
+        store.saveConfig("https://bili.example.com", "tok")
         api.nextSubmit = Result.failure(IllegalStateException("网络断开"))
 
         val newFail = store.submitFromText("BV1Phantom11")
@@ -578,7 +568,7 @@ class BiliTest {
             ),
         )
         val store = BiliStore(secretStore, api, storage, nowMs = { 5000L }, backgroundScope = backgroundScope)
-        store.saveConfig("https://bili.example.com", "tok", "sess")
+        store.saveConfig("https://bili.example.com", "tok")
         store.setSkipAiSubtitle(true)
 
         api.nextSubmit = Result.success(
@@ -639,7 +629,7 @@ class BiliTest {
         }
         storage.saveTasks(manyTasks)
         val store = BiliStore(secretStore, api, storage, nowMs = { 10_000L }, backgroundScope = backgroundScope)
-        store.saveConfig("https://bili.example.com", "tok", "")
+        store.saveConfig("https://bili.example.com", "tok")
 
         val targetBv = "BV1Item00055"
         api.nextStatus = Result.success(
@@ -659,7 +649,7 @@ class BiliTest {
         val storage = FakeLocalStorage()
         val api = FakeBiliApi()
         val store = BiliStore(secretStore, api, storage, nowMs = { clock }, backgroundScope = backgroundScope)
-        store.saveConfig("https://bili.example.com", "tok", "")
+        store.saveConfig("https://bili.example.com", "tok")
 
         api.nextSubmit = Result.success(
             BiliSubmitOutcome(
@@ -735,11 +725,6 @@ class BiliTest {
             lastStatusTasks = tasks
             return nextStatus
         }
-
-        override suspend fun checkLogin(
-            config: BiliConfig,
-            sessdata: String,
-        ): Result<BiliLoginCheckResult> = Result.success(BiliLoginCheckResult(ok = true, name = "demo"))
     }
 
     private class FakeLocalStorage : BiliLocalStorage {

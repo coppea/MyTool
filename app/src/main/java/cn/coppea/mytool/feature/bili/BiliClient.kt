@@ -41,7 +41,6 @@ interface BiliApi {
         onStage: (String) -> Unit,
     ): Result<BiliSummaryResult>
     suspend fun fetchStatus(config: BiliConfig, tasks: List<BiliTask>): Result<List<BiliStatusItem>>
-    suspend fun checkLogin(config: BiliConfig, sessdata: String): Result<BiliLoginCheckResult>
 }
 
 class BiliClient(
@@ -140,7 +139,6 @@ class BiliClient(
             put("url", bv)
             put("p", p.coerceAtLeast(1))
             put("token", config.apiToken)
-            put("sessdata", config.sessdata)
             put("skip_ai_subtitle", skipAi)
             put("async", true)
         }
@@ -217,7 +215,6 @@ class BiliClient(
             put("url", bv)
             put("p", p.coerceAtLeast(1))
             put("token", config.apiToken)
-            put("sessdata", config.sessdata)
             put("skip_ai_subtitle", skipAi)
         }
         executeCancellable(sseClient.newCall(buildPostRequest(endpoint, payload))) { response ->
@@ -322,43 +319,6 @@ class BiliClient(
                 }
                 Result.success(items)
             }
-        }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: IOException) {
-        Result.failure(IllegalStateException(friendlyNetworkError(e)))
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
-    override suspend fun checkLogin(config: BiliConfig, sessdata: String): Result<BiliLoginCheckResult> = try {
-        val endpoint = summarizeEndpoint(config)
-        val payload = buildJsonObject {
-            put("check", "login")
-            put("token", config.apiToken)
-            put("sessdata", sessdata)
-        }
-        executeCancellable(httpClient.newCall(buildPostRequest(endpoint, payload))) { response ->
-            val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                return@executeCancellable Result.failure(IllegalStateException(parseHttpError(response.code, text)))
-            }
-            BiliRefs.tupleError(text)?.let {
-                return@executeCancellable Result.failure(IllegalStateException(it))
-            }
-            val obj = json.parseToJsonElement(text).jsonObject
-            obj.stringOrNull("error")?.takeIf { it.isNotBlank() }?.let {
-                return@executeCancellable Result.failure(IllegalStateException(it))
-            }
-            Result.success(
-                BiliLoginCheckResult(
-                    ok = obj.boolOrNull("ok") == true,
-                    name = obj.stringOrNull("name").orEmpty(),
-                    mid = obj.longOrNull("mid") ?: 0L,
-                    vip = obj.boolOrNull("vip") == true,
-                    reason = obj.stringOrNull("reason").orEmpty(),
-                ),
-            )
         }
     } catch (e: CancellationException) {
         throw e

@@ -22,11 +22,9 @@ object BiliTaskState {
 data class BiliConfig(
     val base: String = "",
     val apiToken: String = "",
-    val sessdata: String = "",
 ) {
     val normalizedBase: String get() = BaseUrl.normalize(base)
     val isReady: Boolean get() = normalizedBase.isNotEmpty() && apiToken.isNotBlank()
-    val hasSessdata: Boolean get() = sessdata.isNotBlank()
 }
 
 data class BiliRef(
@@ -102,14 +100,6 @@ data class BiliStatusItem(
     val title: String = "",
     val imaOk: Boolean? = null,
     val error: String = "",
-)
-
-data class BiliLoginCheckResult(
-    val ok: Boolean,
-    val name: String = "",
-    val mid: Long = 0L,
-    val vip: Boolean = false,
-    val reason: String = "",
 )
 
 object BiliRefs {

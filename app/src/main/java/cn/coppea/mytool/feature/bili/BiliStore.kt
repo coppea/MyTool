@@ -166,10 +166,9 @@ class BiliStore(
         try {
             val base = scoped.get(KEY_BASE).orEmpty()
             val token = scoped.get(KEY_TOKEN).orEmpty()
-            val sessdata = scoped.get(KEY_SESSDATA).orEmpty()
             _state.update {
                 it.copy(
-                    config = BiliConfig(base = base, apiToken = token, sessdata = sessdata),
+                    config = BiliConfig(base = base, apiToken = token),
                     configError = null,
                 )
             }
@@ -180,7 +179,7 @@ class BiliStore(
         }
     }
 
-    fun saveConfig(rawBase: String, rawToken: String, rawSessdata: String): Result<BiliConfig> {
+    fun saveConfig(rawBase: String, rawToken: String): Result<BiliConfig> {
         val trimmedBase = rawBase.trim()
         if (trimmedBase.isEmpty()) {
             return Result.failure(IllegalArgumentException("请填写总结服务地址"))
@@ -194,22 +193,20 @@ class BiliStore(
             return Result.failure(IllegalArgumentException("请填写 API Token"))
         }
         val normalized = parsed.origin
-        val sessdata = rawSessdata.trim()
         return try {
             scoped.writeAtomic(
                 mapOf(
                     KEY_BASE to normalized,
                     KEY_TOKEN to token,
-                    KEY_SESSDATA to sessdata.ifEmpty { null },
+                    KEY_SESSDATA to null,
                 ),
             )
-            val next = BiliConfig(base = normalized, apiToken = token, sessdata = sessdata)
+            val next = BiliConfig(base = normalized, apiToken = token)
             _state.update {
                 it.copy(
                     config = next,
                     configError = null,
                     submitError = null,
-                    skipAiSubtitle = if (sessdata.isEmpty()) false else it.skipAiSubtitle,
                 )
             }
             Result.success(next)
@@ -233,23 +230,8 @@ class BiliStore(
         Result.failure(e)
     }
 
-    suspend fun checkLogin(rawBase: String, rawToken: String, rawSessdata: String): Result<BiliLoginCheckResult> {
-        val parsed = BaseUrl.parse(rawBase)
-        if (parsed.origin.isEmpty()) {
-            return Result.failure(IllegalArgumentException(parsed.message))
-        }
-        val sess = rawSessdata.trim()
-        if (sess.isEmpty()) {
-            return Result.failure(IllegalArgumentException("先填 SESSDATA"))
-        }
-        val tempCfg = BiliConfig(base = parsed.origin, apiToken = rawToken.trim(), sessdata = sess)
-        return api.checkLogin(tempCfg, sess)
-    }
-
     fun setSkipAiSubtitle(skip: Boolean) {
-        _state.update { st ->
-            st.copy(skipAiSubtitle = if (st.config.hasSessdata) skip else false)
-        }
+        _state.update { it.copy(skipAiSubtitle = skip) }
     }
 
     suspend fun submitFromText(
@@ -274,7 +256,7 @@ class BiliStore(
         }
         val ref = refs.first()
         val hadMultiple = refs.size > 1
-        val effectiveSkipAi = current.config.hasSessdata && current.skipAiSubtitle
+        val effectiveSkipAi = current.skipAiSubtitle
 
         _state.update {
             it.copy(
@@ -304,7 +286,7 @@ class BiliStore(
         if (!current.config.isReady) {
             return BiliSubmitFeedback(ok = false, message = "请先配置总结服务地址和 API Token")
         }
-        val effectiveSkipAi = current.config.hasSessdata && current.skipAiSubtitle
+        val effectiveSkipAi = current.skipAiSubtitle
         val normalizedP = p.coerceAtLeast(1)
 
         _state.update {

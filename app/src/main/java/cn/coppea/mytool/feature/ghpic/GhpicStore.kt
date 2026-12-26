@@ -21,8 +21,6 @@ interface GhpicHistoryStorage {
     fun saveItems(items: List<GhpicHistoryItem>)
     fun getCompress(): Boolean
     fun setCompress(value: Boolean)
-    fun getCopyFormat(): GhpicCopyFormat = GhpicCopyFormat.URL
-    fun setCopyFormat(value: GhpicCopyFormat) {}
 }
 
 class SharedPrefsGhpicHistoryStorage(context: Context) : GhpicHistoryStorage {
@@ -51,18 +49,10 @@ class SharedPrefsGhpicHistoryStorage(context: Context) : GhpicHistoryStorage {
         prefs.edit().putBoolean(KEY_COMPRESS, value).apply()
     }
 
-    override fun getCopyFormat(): GhpicCopyFormat =
-        GhpicCopyFormat.fromWire(prefs.getString(KEY_COPY_FORMAT, null))
-
-    override fun setCopyFormat(value: GhpicCopyFormat) {
-        prefs.edit().putString(KEY_COPY_FORMAT, value.wire).apply()
-    }
-
     private companion object {
         const val PREFS_NAME = "mytool_ghpic_prefs"
         const val KEY_HISTORY = "history_json"
         const val KEY_COMPRESS = "compress_webp"
-        const val KEY_COPY_FORMAT = "copy_format"
     }
 }
 
@@ -119,7 +109,6 @@ class GhpicStore(
             items = items,
             historyError = historyError,
             compress = runCatching { historyStorage.getCompress() }.getOrDefault(true),
-            copyFormat = runCatching { historyStorage.getCopyFormat() }.getOrDefault(GhpicCopyFormat.URL),
         )
     }
 
@@ -213,11 +202,6 @@ class GhpicStore(
     fun setCompress(enabled: Boolean) {
         historyStorage.setCompress(enabled)
         _state.update { it.copy(compress = enabled) }
-    }
-
-    fun setCopyFormat(format: GhpicCopyFormat) {
-        historyStorage.setCopyFormat(format)
-        _state.update { it.copy(copyFormat = format) }
     }
 
     suspend fun <T> uploadSources(
@@ -379,59 +363,6 @@ class GhpicStore(
             _state.update { it.copy(deleting = false) }
             opsMutex.unlock()
         }
-    }
-
-    suspend fun deleteBatch(items: List<GhpicHistoryItem>): GhpicBatchDeleteSummary {
-        if (items.isEmpty() || !opsMutex.tryLock()) {
-            return GhpicBatchDeleteSummary(0, 0, 0, null)
-        }
-        val cfg = _state.value.config
-        var deletedRemote = 0
-        var removedLocal = 0
-        var failed = 0
-        var lastError: String? = null
-
-        try {
-            for ((index, item) in items.withIndex()) {
-                _state.update { it.copy(batchDeletingLabel = "${index + 1}/${items.size}") }
-                try {
-                    val isRemote = item.sha.isNotBlank()
-                    if (isRemote) {
-                        if (!cfg.isReady) {
-                            throw IllegalStateException("请先配置图传仓库与 Token")
-                        }
-                        try {
-                            api.deleteImage(cfg, item.path, item.sha)
-                            deletedRemote++
-                        } catch (e: GhpicApiException) {
-                            if (e.status == 404) {
-                                removedLocal++
-                            } else {
-                                throw e
-                            }
-                        }
-                    } else {
-                        removedLocal++
-                    }
-                    removeHistoryItem(item.path)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    failed++
-                    lastError = e.message ?: "删除失败"
-                }
-            }
-        } finally {
-            _state.update { it.copy(batchDeletingLabel = null) }
-            opsMutex.unlock()
-        }
-
-        return GhpicBatchDeleteSummary(
-            deletedRemote = deletedRemote,
-            removedLocal = removedLocal,
-            failed = failed,
-            lastError = lastError,
-        )
     }
 
     private suspend fun removeHistoryItem(path: String) {

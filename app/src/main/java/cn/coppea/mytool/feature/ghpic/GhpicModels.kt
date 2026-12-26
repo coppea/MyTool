@@ -8,28 +8,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-enum class GhpicCopyFormat(
-    val wire: String,
-    val label: String,
-) {
-    URL("url", "直链"),
-    MARKDOWN("markdown", "Markdown"),
-    ;
-
-    fun format(url: String): String = when (this) {
-        URL -> url
-        MARKDOWN -> "![]($url)"
-    }
-
-    fun formatAll(urls: List<String>): String =
-        urls.filter { it.isNotBlank() }.joinToString("\n") { format(it) }
-
-    companion object {
-        fun fromWire(raw: String?): GhpicCopyFormat =
-            entries.firstOrNull { it.wire.equals(raw?.trim(), ignoreCase = true) } ?: URL
-    }
-}
-
 data class GhpicConfig(
     val token: String = "",
     val owner: String = "",
@@ -112,22 +90,13 @@ data class GhpicBatchSummary(
     val lastError: String?,
 )
 
-data class GhpicBatchDeleteSummary(
-    val deletedRemote: Int,
-    val removedLocal: Int,
-    val failed: Int,
-    val lastError: String?,
-)
-
 data class GhpicUiState(
     val config: GhpicConfig = GhpicConfig(),
     val configError: String? = null,
     val items: List<GhpicHistoryItem> = emptyList(),
     val historyError: String? = null,
     val compress: Boolean = true,
-    val copyFormat: GhpicCopyFormat = GhpicCopyFormat.URL,
     val uploadingLabel: String? = null,
-    val batchDeletingLabel: String? = null,
     val deleting: Boolean = false,
     val syncing: Boolean = false,
 )
