@@ -285,45 +285,52 @@ class BiliClient(
                 if (refs.size >= 50) break
             }
         }
-        if (refs.isEmpty()) {
-            Result.success(BiliStatusResponse(emptyList(), sessdataExpired = false))
-        } else {
-            val payload = buildJsonObject {
-                put("status", buildJsonArray { refs.forEach { add(JsonPrimitive(it)) } })
-                put("token", config.apiToken)
+        val payload = buildJsonObject {
+            put("status", buildJsonArray { refs.forEach { add(JsonPrimitive(it)) } })
+            put("token", config.apiToken)
+        }
+        executeCancellable(httpClient.newCall(buildPostRequest(endpoint, payload))) { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                return@executeCancellable Result.failure(IllegalStateException(parseHttpError(response.code, text)))
             }
-            executeCancellable(httpClient.newCall(buildPostRequest(endpoint, payload))) { response ->
-                val text = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    return@executeCancellable Result.failure(IllegalStateException(parseHttpError(response.code, text)))
-                }
-                BiliRefs.tupleError(text)?.let {
-                    return@executeCancellable Result.failure(IllegalStateException(it))
-                }
-                val obj = json.parseToJsonElement(text).jsonObject
-                obj.stringOrNull("error")?.takeIf { it.isNotBlank() }?.let {
-                    return@executeCancellable Result.failure(IllegalStateException(it))
-                }
-                val sessdataExpired = obj.boolOrNull("sessdata_expired") == true
-                val arr = obj["items"] as? JsonArray
-                    ?: return@executeCancellable Result.success(
-                        BiliStatusResponse(emptyList(), sessdataExpired = sessdataExpired),
-                    )
-                val items = arr.mapNotNull { el ->
-                    val item = el as? JsonObject ?: return@mapNotNull null
-                    val bv = item.stringOrNull("bv")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    BiliStatusItem(
-                        bv = bv,
-                        p = item.intOrNull("p") ?: 1,
-                        state = item.stringOrNull("state").orEmpty().ifBlank { BiliTaskState.MISSING },
-                        stage = item.stringOrNull("stage").orEmpty(),
-                        title = item.stringOrNull("title").orEmpty(),
-                        imaOk = item.boolOrNull("ima_ok"),
-                        error = item.stringOrNull("error").orEmpty(),
-                    )
-                }
-                Result.success(BiliStatusResponse(items = items, sessdataExpired = sessdataExpired))
+            BiliRefs.tupleError(text)?.let {
+                return@executeCancellable Result.failure(IllegalStateException(it))
             }
+            val obj = json.parseToJsonElement(text).jsonObject
+            obj.stringOrNull("error")?.takeIf { it.isNotBlank() }?.let {
+                return@executeCancellable Result.failure(IllegalStateException(it))
+            }
+            val sessdataConfigured = obj.boolOrNull("sessdata_configured")
+            val sessdataExpired = obj.boolOrNull("sessdata_expired") == true
+            val arr = obj["items"] as? JsonArray
+                ?: return@executeCancellable Result.success(
+                    BiliStatusResponse(
+                        items = emptyList(),
+                        sessdataConfigured = sessdataConfigured,
+                        sessdataExpired = sessdataExpired,
+                    ),
+                )
+            val items = arr.mapNotNull { el ->
+                val item = el as? JsonObject ?: return@mapNotNull null
+                val bv = item.stringOrNull("bv")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                BiliStatusItem(
+                    bv = bv,
+                    p = item.intOrNull("p") ?: 1,
+                    state = item.stringOrNull("state").orEmpty().ifBlank { BiliTaskState.MISSING },
+                    stage = item.stringOrNull("stage").orEmpty(),
+                    title = item.stringOrNull("title").orEmpty(),
+                    imaOk = item.boolOrNull("ima_ok"),
+                    error = item.stringOrNull("error").orEmpty(),
+                )
+            }
+            Result.success(
+                BiliStatusResponse(
+                    items = items,
+                    sessdataConfigured = sessdataConfigured,
+                    sessdataExpired = sessdataExpired,
+                ),
+            )
         }
     } catch (e: CancellationException) {
         throw e

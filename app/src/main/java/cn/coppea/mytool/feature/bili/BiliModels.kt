@@ -105,6 +105,7 @@ data class BiliStatusItem(
 
 data class BiliStatusResponse(
     val items: List<BiliStatusItem>,
+    val sessdataConfigured: Boolean? = null,
     val sessdataExpired: Boolean = false,
 )
 

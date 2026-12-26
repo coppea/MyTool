@@ -83,7 +83,7 @@ fun BiliScreen(
     }
 
     LaunchedEffect(state.config.normalizedBase, state.config.apiToken) {
-        if (state.config.isReady && state.tasks.isNotEmpty()) {
+        if (state.config.isReady) {
             store.refreshStatus()
         }
     }
@@ -144,7 +144,7 @@ fun BiliScreen(
         } else {
             null
         },
-        onRefresh = if (state.config.isReady && state.tasks.isNotEmpty()) {
+        onRefresh = if (state.config.isReady) {
             { performRefresh() }
         } else {
             null
@@ -218,21 +218,24 @@ fun BiliScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    val subtitleEnabled = state.canUseSubtitle
+                    val red = MochiPalette.Red.resolve(cs.isDark)
                     MochiChip(
                         label = "不用 AI 字幕",
-                        selected = state.skipAiSubtitle,
+                        selected = subtitleEnabled && state.skipAiSubtitle,
                         showCheck = true,
-                        enabled = !state.submitting,
+                        enabled = subtitleEnabled && !state.submitting,
                         onClick = { store.setSkipAiSubtitle(!state.skipAiSubtitle) },
                     )
                     Text(
-                        text = if (state.skipAiSubtitle) {
-                            "跳过字幕走语音识别 · 提交后自动关闭"
-                        } else {
-                            "默认优先读 B 站字幕"
+                        text = when {
+                            state.sessdataExpired -> "后端登录态已过期 · 将改用语音识别"
+                            state.sessdataConfigured == false -> "后端未配置登录态 · 默认走语音识别"
+                            state.skipAiSubtitle -> "跳过字幕走语音识别 · 提交后自动关闭"
+                            else -> "默认优先读 B 站字幕"
                         },
                         style = MochiTheme.textStyles.footnote,
-                        color = cs.onSurfaceVariant,
+                        color = if (state.sessdataExpired) red else cs.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

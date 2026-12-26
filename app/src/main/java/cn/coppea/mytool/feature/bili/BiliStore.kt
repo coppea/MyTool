@@ -123,6 +123,7 @@ data class BiliUiState(
     val submitError: String? = null,
     val tasks: List<BiliTask> = emptyList(),
     val checking: Boolean = false,
+    val sessdataConfigured: Boolean? = null,
     val sessdataExpired: Boolean = false,
     val checkingLogin: Boolean = false,
     val lastSyncAt: Long = 0L,
@@ -131,7 +132,10 @@ data class BiliUiState(
     val detailStage: String? = null,
     val detailError: String? = null,
     val detailResult: BiliSummaryResult? = null,
-)
+) {
+    val canUseSubtitle: Boolean
+        get() = sessdataConfigured != false && !sessdataExpired
+}
 
 data class BiliSubmitFeedback(
     val ok: Boolean,
@@ -209,6 +213,7 @@ class BiliStore(
                     config = next,
                     configError = null,
                     submitError = null,
+                    sessdataConfigured = null,
                     sessdataExpired = false,
                     checkingLogin = false,
                 )
@@ -227,6 +232,7 @@ class BiliStore(
                 configError = null,
                 submitError = null,
                 skipAiSubtitle = false,
+                sessdataConfigured = null,
                 sessdataExpired = false,
                 checkingLogin = false,
             )
@@ -237,7 +243,7 @@ class BiliStore(
     }
 
     fun setSkipAiSubtitle(skip: Boolean) {
-        _state.update { it.copy(skipAiSubtitle = skip) }
+        _state.update { it.copy(skipAiSubtitle = if (it.canUseSubtitle) skip else false) }
     }
 
     suspend fun submitFromText(
@@ -262,7 +268,7 @@ class BiliStore(
         }
         val ref = refs.first()
         val hadMultiple = refs.size > 1
-        val effectiveSkipAi = current.skipAiSubtitle
+        val effectiveSkipAi = if (current.canUseSubtitle) current.skipAiSubtitle else false
 
         _state.update {
             it.copy(
@@ -292,7 +298,7 @@ class BiliStore(
         if (!current.config.isReady) {
             return BiliSubmitFeedback(ok = false, message = "请先配置总结服务地址和 API Token")
         }
-        val effectiveSkipAi = current.skipAiSubtitle
+        val effectiveSkipAi = if (current.canUseSubtitle) current.skipAiSubtitle else false
         val normalizedP = p.coerceAtLeast(1)
 
         _state.update {
@@ -373,8 +379,12 @@ class BiliStore(
         if (result != null) {
             if (!result.cached) {
                 when {
-                    result.subtitleStatus == "expired" -> _state.update { it.copy(sessdataExpired = true) }
-                    result.source == "subtitle" -> _state.update { it.copy(sessdataExpired = false) }
+                    result.subtitleStatus == "expired" -> _state.update {
+                        it.copy(sessdataConfigured = true, sessdataExpired = true, skipAiSubtitle = false)
+                    }
+                    result.source == "subtitle" -> _state.update {
+                        it.copy(sessdataConfigured = true, sessdataExpired = false)
+                    }
                 }
             }
             storage.saveResult(result)
@@ -420,7 +430,7 @@ class BiliStore(
         } else {
             current.tasks.filter { it.state != BiliTaskState.SUMMARY_READY }
         }
-        if (!current.config.isReady || pending.isEmpty() || current.checking) {
+        if (!current.config.isReady || current.checking) {
             return Result.success(BiliSyncFeedback(changed = false, updatedCount = 0, readyCount = 0))
         }
         _state.update { it.copy(checking = true) }
@@ -430,7 +440,17 @@ class BiliStore(
                 return Result.failure(err)
             }
             val feedback = applyStatusItems(resp.items, now)
-            _state.update { it.copy(lastSyncAt = now, sessdataExpired = resp.sessdataExpired) }
+            _state.update { st ->
+                val nextConfigured = resp.sessdataConfigured ?: st.sessdataConfigured
+                val nextExpired = resp.sessdataExpired
+                val canSub = nextConfigured != false && !nextExpired
+                st.copy(
+                    lastSyncAt = now,
+                    sessdataConfigured = nextConfigured,
+                    sessdataExpired = nextExpired,
+                    skipAiSubtitle = if (canSub) st.skipAiSubtitle else false,
+                )
+            }
             Result.success(feedback)
         } finally {
             _state.update { it.copy(checking = false) }
@@ -452,7 +472,16 @@ class BiliStore(
                 return Result.failure(err)
             }
             val feedback = applyStatusItems(resp.items, now)
-            _state.update { it.copy(sessdataExpired = resp.sessdataExpired) }
+            _state.update { st ->
+                val nextConfigured = resp.sessdataConfigured ?: st.sessdataConfigured
+                val nextExpired = resp.sessdataExpired
+                val canSub = nextConfigured != false && !nextExpired
+                st.copy(
+                    sessdataConfigured = nextConfigured,
+                    sessdataExpired = nextExpired,
+                    skipAiSubtitle = if (canSub) st.skipAiSubtitle else false,
+                )
+            }
             Result.success(feedback)
         } finally {
             _state.update { it.copy(checking = false) }
@@ -472,9 +501,18 @@ class BiliStore(
             val res = api.checkBackendLogin(current.config).getOrElse { err ->
                 return Result.failure(err)
             }
-            when {
-                res.ok || !res.configured -> _state.update { it.copy(sessdataExpired = false) }
-                res.configured && !res.ok && res.expired -> _state.update { it.copy(sessdataExpired = true) }
+            _state.update { st ->
+                val nextExpired = when {
+                    res.ok || !res.configured -> false
+                    res.configured && !res.ok && res.expired -> true
+                    else -> st.sessdataExpired
+                }
+                val canSub = res.configured && !nextExpired
+                st.copy(
+                    sessdataConfigured = res.configured,
+                    sessdataExpired = nextExpired,
+                    skipAiSubtitle = if (canSub) st.skipAiSubtitle else false,
+                )
             }
             Result.success(res)
         } finally {
@@ -543,7 +581,7 @@ class BiliStore(
 
     fun onForeground(scope: CoroutineScope) {
         val current = _state.value
-        if (!current.config.isReady || current.tasks.isEmpty() || current.checking) return
+        if (!current.config.isReady || current.checking) return
         val forceFresh = pendingFreshCheck
         if (!forceFresh && nowMs() - current.lastSyncAt < BiliRefs.FOREGROUND_SYNC_GAP_MS) return
         scope.launch {

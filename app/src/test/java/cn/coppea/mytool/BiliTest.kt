@@ -846,6 +846,64 @@ class BiliTest {
         assertFalse(store.state.value.checkingLogin)
     }
 
+    @Test
+    fun emptyTaskRefreshProbesBackendAndControlsSubtitleChipAvailability() = runTest {
+        val secretStore = EncryptingSecretStore(FakeCrypto(), FakeBackend())
+        val storage = FakeLocalStorage()
+        val api = FakeBiliApi()
+        val store = BiliStore(secretStore, api, storage, nowMs = { 5_000L }, backgroundScope = backgroundScope)
+        store.saveConfig("https://bili.example.com", "tok")
+
+        // Before first sync, subtitle chip remains enabled and selectable
+        assertTrue(store.state.value.canUseSubtitle)
+        store.setSkipAiSubtitle(true)
+        assertTrue(store.state.value.skipAiSubtitle)
+
+        // 1. Empty task list still calls fetchStatus(emptyList()); unconfigured disables chip and clears selection
+        api.nextStatus = Result.success(
+            BiliStatusResponse(items = emptyList(), sessdataConfigured = false, sessdataExpired = false),
+        )
+        store.refreshStatus().getOrThrow()
+        assertEquals(1, api.statusCalls)
+        assertTrue(api.lastStatusTasks.isEmpty())
+        assertEquals(false, store.state.value.sessdataConfigured)
+        assertFalse(store.state.value.canUseSubtitle)
+        assertFalse(store.state.value.skipAiSubtitle)
+        store.setSkipAiSubtitle(true)
+        assertFalse(store.state.value.skipAiSubtitle)
+
+        // 2. Configured & valid re-enables chip and allows selecting skipAiSubtitle
+        api.nextStatus = Result.success(
+            BiliStatusResponse(items = emptyList(), sessdataConfigured = true, sessdataExpired = false),
+        )
+        store.refreshStatus(force = true).getOrThrow()
+        assertEquals(true, store.state.value.sessdataConfigured)
+        assertTrue(store.state.value.canUseSubtitle)
+        store.setSkipAiSubtitle(true)
+        assertTrue(store.state.value.skipAiSubtitle)
+
+        // 3. Expired disables chip and clears selection
+        api.nextStatus = Result.success(
+            BiliStatusResponse(items = emptyList(), sessdataConfigured = true, sessdataExpired = true),
+        )
+        store.refreshStatus(force = true).getOrThrow()
+        assertTrue(store.state.value.sessdataExpired)
+        assertFalse(store.state.value.canUseSubtitle)
+        assertFalse(store.state.value.skipAiSubtitle)
+        store.setSkipAiSubtitle(true)
+        assertFalse(store.state.value.skipAiSubtitle)
+
+        // 4. Recovered restores chip availability
+        api.nextStatus = Result.success(
+            BiliStatusResponse(items = emptyList(), sessdataConfigured = true, sessdataExpired = false),
+        )
+        store.refreshStatus(force = true).getOrThrow()
+        assertFalse(store.state.value.sessdataExpired)
+        assertTrue(store.state.value.canUseSubtitle)
+        store.setSkipAiSubtitle(true)
+        assertTrue(store.state.value.skipAiSubtitle)
+    }
+
     // ---------- Fakes ----------
 
     private class FakeBiliApi : BiliApi {
