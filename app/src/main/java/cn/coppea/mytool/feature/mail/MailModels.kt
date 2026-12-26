@@ -95,6 +95,12 @@ enum class MailDisplayState {
     WAITING,
 }
 
+enum class MailFilter {
+    ALL,
+    WAITING,
+    OPENED,
+}
+
 data class MailUiState(
     val config: MailConfig = MailConfig(),
     val configError: String? = null,
@@ -130,19 +136,44 @@ object MailValidator {
         return null
     }
 
-    fun resolveState(item: MailItem): MailDisplayState = when {
+    fun resolveState(
+        item: MailItem,
+        nowMs: Long = System.currentTimeMillis(),
+    ): MailDisplayState = when {
         item.opened || item.status == "opened" -> MailDisplayState.OPENED
-        item.status == "cooldown" -> MailDisplayState.COOLDOWN
+        item.status == "cooldown" -> {
+            if (item.activeAt > 0L && nowMs >= item.activeAt) {
+                MailDisplayState.WAITING
+            } else {
+                MailDisplayState.COOLDOWN
+            }
+        }
         else -> MailDisplayState.WAITING
     }
 
-    fun pillLabel(item: MailItem): String = when (resolveState(item)) {
+    fun pillLabel(
+        item: MailItem,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String = when (resolveState(item, nowMs)) {
         MailDisplayState.OPENED -> if (item.openCount > 1) "已打开 · ${item.openCount}次" else "已打开"
         MailDisplayState.COOLDOWN -> "冷静期"
         MailDisplayState.WAITING -> "等待中"
     }
 
-    fun subtitleFor(item: MailItem): String {
+    fun matchesFilter(
+        item: MailItem,
+        filter: MailFilter,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean = when (filter) {
+        MailFilter.ALL -> true
+        MailFilter.OPENED -> resolveState(item, nowMs) == MailDisplayState.OPENED
+        MailFilter.WAITING -> resolveState(item, nowMs) != MailDisplayState.OPENED
+    }
+
+    fun subtitleFor(
+        item: MailItem,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
         val parts = mutableListOf<String>()
         val label = when {
             item.subject.isNotBlank() -> item.subject.trim()
@@ -152,20 +183,56 @@ object MailValidator {
         if (label.isNotEmpty()) {
             parts.add(label)
         }
-        when (resolveState(item)) {
-            MailDisplayState.OPENED -> {
-                val ts = if (item.firstOpenAt > 0L) item.firstOpenAt else item.lastOpenAt
-                if (ts > 0L) parts.add(formatTime(ts))
-            }
-            MailDisplayState.COOLDOWN -> {
-                if (item.activeAt > 0L) parts.add("生效 ${formatTime(item.activeAt)}")
-            }
-            MailDisplayState.WAITING -> {
-                if (item.botCount > 0) parts.add("已过滤 ${item.botCount} 次扫描")
-                else if (item.createdAt > 0L) parts.add(formatTime(item.createdAt))
-            }
+        if (resolveState(item, nowMs) == MailDisplayState.WAITING && item.botCount > 0) {
+            parts.add("已过滤 ${item.botCount} 次扫描")
         }
         return parts.joinToString(" · ")
+    }
+
+    fun listTimeFor(
+        item: MailItem,
+        nowMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): String = when (resolveState(item, nowMs)) {
+        MailDisplayState.OPENED -> {
+            val ts = if (item.firstOpenAt > 0L) item.firstOpenAt else item.lastOpenAt
+            if (ts > 0L) formatTime(ts, zoneId) else ""
+        }
+        MailDisplayState.COOLDOWN -> {
+            if (item.activeAt > 0L) "生效 ${formatTime(item.activeAt, zoneId)}" else ""
+        }
+        MailDisplayState.WAITING -> {
+            if (item.createdAt > 0L) formatTime(item.createdAt, zoneId) else ""
+        }
+    }
+
+    fun formatElapsed(fromEpochMs: Long, toEpochMs: Long): String {
+        if (fromEpochMs <= 0L || toEpochMs <= 0L || toEpochMs < fromEpochMs) return ""
+        val diffSec = (toEpochMs - fromEpochMs) / 1000L
+        return when {
+            diffSec <= 0L -> "发信后秒开"
+            diffSec < 60L -> "发信 ${diffSec} 秒后"
+            diffSec < 3600L -> "发信 ${diffSec / 60L} 分钟后"
+            diffSec < 86400L -> {
+                val h = diffSec / 3600L
+                val m = (diffSec % 3600L) / 60L
+                if (m > 0L) "发信 ${h} 小时 ${m} 分钟后" else "发信 ${h} 小时后"
+            }
+            else -> {
+                val d = diffSec / 86400L
+                val h = (diffSec % 86400L) / 3600L
+                if (h > 0L) "发信 ${d} 天 ${h} 小时后" else "发信 ${d} 天后"
+            }
+        }
+    }
+
+    fun firstOpenDisplay(
+        item: MailItem,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): String {
+        val base = formatTime(item.firstOpenAt, zoneId)
+        val elapsed = formatElapsed(item.createdAt, item.firstOpenAt)
+        return if (elapsed.isNotEmpty()) "$base（$elapsed）" else base
     }
 
     fun formatTime(epochMs: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {

@@ -10,16 +10,19 @@ import cn.coppea.mytool.feature.mail.MailConfig
 import cn.coppea.mytool.feature.mail.MailCreateResponse
 import cn.coppea.mytool.feature.mail.MailDeleteResponse
 import cn.coppea.mytool.feature.mail.MailDisplayState
+import cn.coppea.mytool.feature.mail.MailFilter
 import cn.coppea.mytool.feature.mail.MailItem
 import cn.coppea.mytool.feature.mail.MailListResponse
 import cn.coppea.mytool.feature.mail.MailStore
 import cn.coppea.mytool.feature.mail.MailValidator
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.ZoneId
 import java.util.Base64
 
 class MailTest {
@@ -57,6 +60,115 @@ class MailTest {
         assertEquals(MailDisplayState.WAITING, MailValidator.resolveState(waiting))
         assertEquals("等待中", MailValidator.pillLabel(waiting))
         assertTrue(MailValidator.subtitleFor(waiting).contains("已过滤 2 次扫描"))
+    }
+
+    @Test
+    fun cooldownExpiresAutomaticallyWhenPastActiveAt() {
+        val cooldown = MailItem(
+            id = "c1",
+            opened = false,
+            status = "cooldown",
+            activeAt = 1_000_000L,
+        )
+        assertEquals(MailDisplayState.COOLDOWN, MailValidator.resolveState(cooldown, nowMs = 999_999L))
+        assertEquals("冷静期", MailValidator.pillLabel(cooldown, nowMs = 999_999L))
+
+        assertEquals(MailDisplayState.WAITING, MailValidator.resolveState(cooldown, nowMs = 1_000_000L))
+        assertEquals("等待中", MailValidator.pillLabel(cooldown, nowMs = 1_000_000L))
+
+        val legacyCooldown = MailItem(id = "c2", opened = false, status = "cooldown", activeAt = 0L)
+        assertEquals(MailDisplayState.COOLDOWN, MailValidator.resolveState(legacyCooldown, nowMs = 5_000_000L))
+    }
+
+    @Test
+    fun subtitleAndListTimeAreDecoupled() {
+        val zone = ZoneId.of("UTC")
+        val created = 1_760_000_000_000L
+        val firstOpen = created + 12 * 60 * 1000L
+        val activeAt = created + 60 * 1000L
+
+        val waitingWithBots = MailItem(
+            id = "w1",
+            subject = "面试材料与过往作品集链接",
+            status = "waiting",
+            botCount = 2,
+            createdAt = created,
+        )
+        assertEquals("面试材料与过往作品集链接 · 已过滤 2 次扫描", MailValidator.subtitleFor(waitingWithBots))
+        assertEquals(MailValidator.formatTime(created, zone), MailValidator.listTimeFor(waitingWithBots, zoneId = zone))
+
+        val opened = MailItem(
+            id = "o1",
+            subject = "关于2026年度合作方案与报价明细",
+            status = "opened",
+            opened = true,
+            createdAt = created,
+            firstOpenAt = firstOpen,
+        )
+        assertEquals("关于2026年度合作方案与报价明细", MailValidator.subtitleFor(opened))
+        assertEquals(MailValidator.formatTime(firstOpen, zone), MailValidator.listTimeFor(opened, zoneId = zone))
+
+        val activeCooldown = MailItem(
+            id = "cd1",
+            subject = "周报同步",
+            status = "cooldown",
+            createdAt = created,
+            activeAt = activeAt,
+        )
+        assertEquals("周报同步", MailValidator.subtitleFor(activeCooldown, nowMs = created))
+        assertEquals(
+            "生效 ${MailValidator.formatTime(activeAt, zone)}",
+            MailValidator.listTimeFor(activeCooldown, nowMs = created, zoneId = zone),
+        )
+        assertEquals(
+            MailValidator.formatTime(created, zone),
+            MailValidator.listTimeFor(activeCooldown, nowMs = activeAt, zoneId = zone),
+        )
+    }
+
+    @Test
+    fun elapsedAndFirstOpenDisplayFormatProperly() {
+        val zone = ZoneId.of("UTC")
+        val base = 1_760_000_000_000L
+
+        assertEquals("", MailValidator.formatElapsed(0L, base))
+        assertEquals("", MailValidator.formatElapsed(base, 0L))
+        assertEquals("", MailValidator.formatElapsed(base + 1000L, base))
+        assertEquals("发信后秒开", MailValidator.formatElapsed(base, base))
+        assertEquals("发信 45 秒后", MailValidator.formatElapsed(base, base + 45_000L))
+        assertEquals("发信 12 分钟后", MailValidator.formatElapsed(base, base + 12 * 60_000L))
+        assertEquals("发信 2 小时后", MailValidator.formatElapsed(base, base + 2 * 3_600_000L))
+        assertEquals("发信 2 小时 15 分钟后", MailValidator.formatElapsed(base, base + (2 * 60 + 15) * 60_000L))
+        assertEquals("发信 3 天后", MailValidator.formatElapsed(base, base + 3 * 86_400_000L))
+        assertEquals("发信 3 天 4 小时后", MailValidator.formatElapsed(base, base + (3 * 24 + 4) * 3_600_000L))
+
+        val opened = MailItem(id = "e1", opened = true, createdAt = base, firstOpenAt = base + 12 * 60_000L)
+        assertEquals(
+            "${MailValidator.formatTime(base + 12 * 60_000L, zone)}（发信 12 分钟后）",
+            MailValidator.firstOpenDisplay(opened, zoneId = zone),
+        )
+        val noCreated = MailItem(id = "e2", opened = true, createdAt = 0L, firstOpenAt = base)
+        assertEquals(MailValidator.formatTime(base, zone), MailValidator.firstOpenDisplay(noCreated, zoneId = zone))
+    }
+
+    @Test
+    fun matchesFilterGroupsCooldownWithWaiting() {
+        val now = 2_000_000L
+        val opened = MailItem(id = "1", opened = true, status = "opened")
+        val cooldown = MailItem(id = "2", opened = false, status = "cooldown", activeAt = now + 30_000L)
+        val waiting = MailItem(id = "3", opened = false, status = "waiting")
+
+        assertTrue(MailValidator.matchesFilter(opened, MailFilter.ALL, now))
+        assertTrue(MailValidator.matchesFilter(cooldown, MailFilter.ALL, now))
+        assertTrue(MailValidator.matchesFilter(waiting, MailFilter.ALL, now))
+
+        assertTrue(MailValidator.matchesFilter(opened, MailFilter.OPENED, now))
+        assertFalse(MailValidator.matchesFilter(cooldown, MailFilter.OPENED, now))
+        assertFalse(MailValidator.matchesFilter(waiting, MailFilter.OPENED, now))
+
+        assertFalse(MailValidator.matchesFilter(opened, MailFilter.WAITING, now))
+        assertTrue(MailValidator.matchesFilter(cooldown, MailFilter.WAITING, now))
+        assertTrue(MailValidator.matchesFilter(waiting, MailFilter.WAITING, now))
     }
 
     @Test

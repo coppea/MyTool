@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -22,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +37,7 @@ import cn.coppea.mytool.core.ui.MochiIconTile
 import cn.coppea.mytool.core.ui.MochiPalette
 import cn.coppea.mytool.core.ui.MochiPill
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiBarGroup
@@ -41,6 +45,8 @@ import ui.feice.mochi.basic.MochiBarGroupItem
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiChip
+import ui.feice.mochi.basic.MochiChipGroup
 import ui.feice.mochi.basic.MochiDialog
 import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
@@ -60,7 +66,9 @@ import ui.feice.mochi.basic.mochiSheetBackdrop
 import ui.feice.mochi.basic.rememberMochiSheetState
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
+import ui.feice.mochi.list.MochiListColors
 import ui.feice.mochi.list.MochiListDefaults
+import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.list.MochiSwipeAction
@@ -93,6 +101,11 @@ fun MailScreen(
     var createdResult by remember { mutableStateOf<MailCreateResponse?>(null) }
 
     var query by rememberSaveable { mutableStateOf("") }
+    var filterName by rememberSaveable { mutableStateOf(MailFilter.ALL.name) }
+    val activeFilter = remember(filterName) {
+        runCatching { MailFilter.valueOf(filterName) }.getOrDefault(MailFilter.ALL)
+    }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var shownCount by rememberSaveable { mutableIntStateOf(MAIL_PAGE_SIZE) }
     var selectedItem by remember { mutableStateOf<MailItem?>(null) }
     var pendingDelete by remember { mutableStateOf<MailItem?>(null) }
@@ -103,16 +116,36 @@ fun MailScreen(
         }
     }
 
-    val filteredItems = remember(state.items, query) {
+    LaunchedEffect(state.items) {
+        nowMs = System.currentTimeMillis()
+        while (true) {
+            val nextExpiry = state.items
+                .asSequence()
+                .filter { !it.opened && it.status == "cooldown" && it.activeAt > nowMs }
+                .minOfOrNull { it.activeAt }
+                ?: break
+            delay((nextExpiry - nowMs).coerceAtLeast(200L) + 150L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+
+    LaunchedEffect(activeFilter, query) {
+        shownCount = MAIL_PAGE_SIZE
+    }
+
+    val openedCount = remember(state.items, nowMs) {
+        state.items.count { MailValidator.resolveState(it, nowMs) == MailDisplayState.OPENED }
+    }
+    val waitingCount = state.items.size - openedCount
+
+    val filteredItems = remember(state.items, query, activeFilter, nowMs) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) {
-            state.items
-        } else {
-            state.items.filter {
-                it.to.lowercase().contains(q) ||
-                    it.subject.lowercase().contains(q) ||
-                    it.note.lowercase().contains(q)
-            }
+        state.items.filter { item ->
+            if (!MailValidator.matchesFilter(item, activeFilter, nowMs)) return@filter false
+            if (q.isEmpty()) return@filter true
+            item.to.lowercase().contains(q) ||
+                item.subject.lowercase().contains(q) ||
+                item.note.lowercase().contains(q)
         }
     }
 
@@ -203,6 +236,29 @@ fun MailScreen(
                     )
                 }
 
+                if (state.items.isNotEmpty()) {
+                    MochiChipGroup(
+                        contentPadding = PaddingValues(0.dp),
+                        bleed = 16.dp,
+                    ) {
+                        MochiChip(
+                            label = "全部 ${state.items.size}",
+                            selected = activeFilter == MailFilter.ALL,
+                            onClick = { filterName = MailFilter.ALL.name },
+                        )
+                        MochiChip(
+                            label = "等待中 $waitingCount",
+                            selected = activeFilter == MailFilter.WAITING,
+                            onClick = { filterName = MailFilter.WAITING.name },
+                        )
+                        MochiChip(
+                            label = "已打开 $openedCount",
+                            selected = activeFilter == MailFilter.OPENED,
+                            onClick = { filterName = MailFilter.OPENED.name },
+                        )
+                    }
+                }
+
                 MochiListSection(
                     header = if (state.items.isNotEmpty()) "追踪看板（${filteredItems.size}）" else "追踪看板",
                     footer = if (filteredItems.isNotEmpty()) "点击查看详情，左滑可删除。" else null,
@@ -226,8 +282,12 @@ fun MailScreen(
 
                         filteredItems.isEmpty() -> {
                             MochiListRow(
-                                title = if (query.isNotBlank()) "没有匹配的记录" else "暂无追踪记录",
-                                subtitle = if (query.isNotBlank()) "换个关键词试试" else "点击右上角 + 生成第一条追踪像素",
+                                title = if (query.isNotBlank() || activeFilter != MailFilter.ALL) "没有匹配的记录" else "暂无追踪记录",
+                                subtitle = when {
+                                    query.isNotBlank() -> "换个关键词或切换筛选试试"
+                                    activeFilter != MailFilter.ALL -> "该状态下暂无追踪记录"
+                                    else -> "点击右上角 + 生成第一条追踪像素"
+                                },
                             )
                         }
 
@@ -235,11 +295,9 @@ fun MailScreen(
                             val red = MochiPalette.Red.resolve(cs.isDark)
                             val visibleItems = filteredItems.take(shownCount)
                             visibleItems.forEach { item ->
-                                val pillTint = when (MailValidator.resolveState(item)) {
-                                    MailDisplayState.OPENED -> MochiPalette.Green.resolve(cs.isDark)
-                                    MailDisplayState.COOLDOWN -> MochiPalette.Amber.resolve(cs.isDark)
-                                    MailDisplayState.WAITING -> MochiPalette.Slate.resolve(cs.isDark)
-                                }
+                                val displayState = MailValidator.resolveState(item, nowMs)
+                                val (iconName, toneColor) = mailStateVisuals(displayState, cs.isDark)
+                                val timeText = MailValidator.listTimeFor(item, nowMs)
                                 val deleteAction = MochiSwipeAction(
                                     label = "删除",
                                     color = red,
@@ -249,12 +307,36 @@ fun MailScreen(
                                 MochiSwipeRow(actions = listOf(deleteAction)) {
                                     MochiListRow(
                                         title = item.to.ifBlank { "—" },
-                                        subtitle = MailValidator.subtitleFor(item).ifBlank { null },
-                                        trailing = {
-                                            MochiPill(
-                                                text = MailValidator.pillLabel(item),
-                                                tint = pillTint,
+                                        subtitle = MailValidator.subtitleFor(item, nowMs).ifBlank { null },
+                                        leadingStyle = MochiListLeadingStyle.Tile,
+                                        leadingSize = 36.dp,
+                                        leading = {
+                                            MochiIconTile(
+                                                iconName = iconName,
+                                                tint = toneColor,
+                                                size = 36.dp,
+                                                iconSize = 18.dp,
                                             )
+                                        },
+                                        trailing = {
+                                            Column(
+                                                horizontalAlignment = Alignment.End,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                MochiPill(
+                                                    text = MailValidator.pillLabel(item, nowMs),
+                                                    tint = toneColor,
+                                                )
+                                                if (timeText.isNotBlank()) {
+                                                    Text(
+                                                        text = timeText,
+                                                        style = MochiTheme.textStyles.footnote,
+                                                        color = cs.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
                                         },
                                         onClick = {
                                             selectedItem = item
@@ -479,7 +561,7 @@ fun MailScreen(
 
         // Record detail sheet
         MochiSheet(state = detailSheet) {
-            val item = selectedItem
+            val item = selectedItem?.let { sel -> state.items.find { it.id == sel.id } ?: sel }
             val cs = MochiTheme.colorScheme
             val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
             val sheetListColors = MochiListDefaults.colors(container = cardBg)
@@ -497,13 +579,18 @@ fun MailScreen(
             )
             MochiSheetContent {
                 if (item == null) return@MochiSheetContent
-                val displayState = MailValidator.resolveState(item)
-                val (iconName, toneColor) = when (displayState) {
-                    MailDisplayState.OPENED -> "mail-open" to MochiPalette.Green.resolve(cs.isDark)
-                    MailDisplayState.COOLDOWN -> "clock" to MochiPalette.Amber.resolve(cs.isDark)
-                    MailDisplayState.WAITING -> "mail" to MochiPalette.Slate.resolve(cs.isDark)
-                }
+                val displayState = MailValidator.resolveState(item, nowMs)
+                val (iconName, toneColor) = mailStateVisuals(displayState, cs.isDark)
                 val artifact = state.createdArtifacts[item.id]
+                val pixelUrl = artifact?.url?.takeIf { it.isNotBlank() } ?: item.url
+                val pixelHtml = artifact?.html?.takeIf { it.isNotBlank() }
+                    ?: item.html.ifBlank {
+                        if (pixelUrl.isNotBlank()) {
+                            "<img src=\"$pixelUrl\" alt=\"\" style=\"vertical-align:bottom;max-width:1px;\">"
+                        } else {
+                            ""
+                        }
+                    }
 
                 Column(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -537,7 +624,7 @@ fun MailScreen(
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 MochiPill(
-                                    text = MailValidator.pillLabel(item),
+                                    text = MailValidator.pillLabel(item, nowMs),
                                     tint = toneColor,
                                 )
                                 if (item.sameOffice) {
@@ -550,84 +637,27 @@ fun MailScreen(
                         }
                     }
 
-                    // Tracking stats section
-                    MochiListSection(header = "追踪状态", colors = sheetListColors) {
-                        DetailValueRow("打开次数", "${item.openCount} 次")
-                        if (item.firstOpenAt > 0L) {
-                            DetailValueRow("首次打开", MailValidator.formatTime(item.firstOpenAt))
-                        }
-                        if (item.lastOpenAt > 0L && item.lastOpenAt != item.firstOpenAt) {
-                            DetailValueRow("最近打开", MailValidator.formatTime(item.lastOpenAt))
-                        }
-                        DetailValueRow("已过滤扫描", "${item.botCount} 次")
-                        if (item.selfCount > 0) {
-                            DetailValueRow("自身屏蔽", "${item.selfCount} 次")
-                        }
-                        if (item.cooldownCount > 0) {
-                            DetailValueRow("冷静期拦截", "${item.cooldownCount} 次")
-                        }
-                    }
-
-                    // First-open clues section
-                    val hasClues = item.opened && (
-                        item.firstGeo.isNotBlank() ||
-                            item.firstIsp.isNotBlank() ||
-                            item.firstIp.isNotBlank() ||
-                            item.firstSignalLabel.isNotBlank() ||
-                            item.firstUa.isNotBlank()
+                    if (displayState == MailDisplayState.OPENED) {
+                        MailStatsSection(item = item, colors = sheetListColors)
+                        MailCluesSection(item = item, colors = sheetListColors)
+                        MailInfoSection(item = item, colors = sheetListColors)
+                        MailPixelSection(
+                            pixelUrl = pixelUrl,
+                            pixelHtml = pixelHtml,
+                            colors = sheetListColors,
+                            clipboardHelper = clipboardHelper,
+                            toast = toast,
                         )
-                    if (hasClues) {
-                        MochiListSection(header = "首次打开线索", colors = sheetListColors) {
-                            if (item.firstGeo.isNotBlank()) DetailValueRow("地区", item.firstGeo)
-                            if (item.firstIsp.isNotBlank()) DetailValueRow("运营商", item.firstIsp)
-                            if (item.firstIp.isNotBlank()) DetailValueRow("IP", item.firstIp)
-                            if (item.firstSignalLabel.isNotBlank()) DetailValueRow("信号", item.firstSignalLabel)
-                            if (item.firstUa.isNotBlank()) {
-                                MochiListRow(title = "客户端", subtitle = item.firstUa)
-                            }
-                        }
-                    }
-
-                    // Mail metadata section
-                    MochiListSection(header = "邮件信息", colors = sheetListColors) {
-                        if (item.subject.isNotBlank()) DetailValueRow("主题", item.subject)
-                        if (item.note.isNotBlank()) DetailValueRow("备注", item.note)
-                        if (item.createdAt > 0L) DetailValueRow("创建时间", MailValidator.formatTime(item.createdAt))
-                    }
-
-                    // Pixel snippet section (prefers in-session create artifact, falls back to list API url/html)
-                    val pixelUrl = artifact?.url?.takeIf { it.isNotBlank() } ?: item.url
-                    val pixelHtml = artifact?.html?.takeIf { it.isNotBlank() }
-                        ?: item.html.ifBlank {
-                            if (pixelUrl.isNotBlank()) {
-                                "<img src=\"$pixelUrl\" alt=\"\" style=\"vertical-align:bottom;max-width:1px;\">"
-                            } else {
-                                ""
-                            }
-                        }
-                    if (pixelUrl.isNotBlank()) {
-                        MochiListSection(header = "像素代码", colors = sheetListColors) {
-                            MochiListRow(
-                                title = "复制像素链接",
-                                subtitle = pixelUrl,
-                                trailing = { MochiLucideIcon("copy", size = 18.dp, tint = cs.primary) },
-                                onClick = {
-                                    clipboardHelper.copy("mail_pixel_url", pixelUrl)
-                                    toast.show("已复制像素链接")
-                                },
-                            )
-                            if (pixelHtml.isNotBlank()) {
-                                MochiListRow(
-                                    title = "复制 HTML 代码",
-                                    subtitle = pixelHtml,
-                                    trailing = { MochiLucideIcon("code", size = 18.dp, tint = cs.primary) },
-                                    onClick = {
-                                        clipboardHelper.copy("mail_pixel_html", pixelHtml)
-                                        toast.show("已复制 HTML 代码")
-                                    },
-                                )
-                            }
-                        }
+                    } else {
+                        MailPixelSection(
+                            pixelUrl = pixelUrl,
+                            pixelHtml = pixelHtml,
+                            colors = sheetListColors,
+                            clipboardHelper = clipboardHelper,
+                            toast = toast,
+                        )
+                        MailStatsSection(item = item, colors = sheetListColors)
+                        MailInfoSection(item = item, colors = sheetListColors)
                     }
 
                     MochiListSection(colors = sheetListColors) {
@@ -674,8 +704,119 @@ fun MailScreen(
     )
 }
 
+private fun mailStateVisuals(
+    displayState: MailDisplayState,
+    isDark: Boolean,
+): Pair<String, Color> = when (displayState) {
+    MailDisplayState.OPENED -> "mail-open" to MochiPalette.Green.resolve(isDark)
+    MailDisplayState.COOLDOWN -> "clock" to MochiPalette.Amber.resolve(isDark)
+    MailDisplayState.WAITING -> "mail" to MochiPalette.Slate.resolve(isDark)
+}
+
 @Composable
-private fun DetailValueRow(label: String, value: String) {
+private fun MailStatsSection(
+    item: MailItem,
+    colors: MochiListColors,
+) {
+    val cs = MochiTheme.colorScheme
+    MochiListSection(header = "追踪状态", colors = colors) {
+        DetailValueRow("打开次数", "${item.openCount} 次")
+        if (item.firstOpenAt > 0L) {
+            DetailValueRow(
+                label = "首次打开",
+                value = MailValidator.firstOpenDisplay(item),
+                valueColor = MochiPalette.Green.resolve(cs.isDark),
+            )
+        }
+        if (item.lastOpenAt > 0L && item.lastOpenAt != item.firstOpenAt) {
+            DetailValueRow("最近打开", MailValidator.formatTime(item.lastOpenAt))
+        }
+        DetailValueRow("已过滤扫描", "${item.botCount} 次")
+        if (item.selfCount > 0) {
+            DetailValueRow("自身屏蔽", "${item.selfCount} 次")
+        }
+        if (item.cooldownCount > 0) {
+            DetailValueRow("冷静期拦截", "${item.cooldownCount} 次")
+        }
+    }
+}
+
+@Composable
+private fun MailCluesSection(
+    item: MailItem,
+    colors: MochiListColors,
+) {
+    val hasClues = item.opened && (
+        item.firstGeo.isNotBlank() ||
+            item.firstIsp.isNotBlank() ||
+            item.firstIp.isNotBlank() ||
+            item.firstSignalLabel.isNotBlank() ||
+            item.firstUa.isNotBlank()
+        )
+    if (!hasClues) return
+    MochiListSection(header = "首次打开线索", colors = colors) {
+        if (item.firstGeo.isNotBlank()) DetailValueRow("地区", item.firstGeo)
+        if (item.firstIsp.isNotBlank()) DetailValueRow("运营商", item.firstIsp)
+        if (item.firstIp.isNotBlank()) DetailValueRow("IP", item.firstIp)
+        if (item.firstSignalLabel.isNotBlank()) DetailValueRow("信号", item.firstSignalLabel)
+        if (item.firstUa.isNotBlank()) DetailMultilineRow("客户端", item.firstUa)
+    }
+}
+
+@Composable
+private fun MailInfoSection(
+    item: MailItem,
+    colors: MochiListColors,
+) {
+    val hasAnyInfo = item.subject.isNotBlank() || item.note.isNotBlank() || item.createdAt > 0L
+    if (!hasAnyInfo) return
+    MochiListSection(header = "邮件信息", colors = colors) {
+        if (item.subject.isNotBlank()) DetailMultilineRow("主题", item.subject)
+        if (item.note.isNotBlank()) DetailMultilineRow("备注", item.note)
+        if (item.createdAt > 0L) DetailValueRow("创建时间", MailValidator.formatTime(item.createdAt))
+    }
+}
+
+@Composable
+private fun MailPixelSection(
+    pixelUrl: String,
+    pixelHtml: String,
+    colors: MochiListColors,
+    clipboardHelper: ClipboardHelper,
+    toast: MochiToastState,
+) {
+    if (pixelUrl.isBlank()) return
+    val cs = MochiTheme.colorScheme
+    MochiListSection(header = "像素代码", colors = colors) {
+        MochiListRow(
+            title = "复制像素链接",
+            subtitle = pixelUrl,
+            trailing = { MochiLucideIcon("copy", size = 18.dp, tint = cs.primary) },
+            onClick = {
+                clipboardHelper.copy("mail_pixel_url", pixelUrl)
+                toast.show("已复制像素链接")
+            },
+        )
+        if (pixelHtml.isNotBlank()) {
+            MochiListRow(
+                title = "复制 HTML 代码",
+                subtitle = pixelHtml,
+                trailing = { MochiLucideIcon("code", size = 18.dp, tint = cs.primary) },
+                onClick = {
+                    clipboardHelper.copy("mail_pixel_html", pixelHtml)
+                    toast.show("已复制 HTML 代码")
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailValueRow(
+    label: String,
+    value: String,
+    valueColor: Color = MochiTheme.colorScheme.onSurface,
+) {
     val cs = MochiTheme.colorScheme
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -692,10 +833,32 @@ private fun DetailValueRow(label: String, value: String) {
         Text(
             text = value,
             style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.Medium),
-            color = cs.onSurface,
+            color = valueColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 16.dp),
+        )
+    }
+}
+
+@Composable
+private fun DetailMultilineRow(label: String, value: String) {
+    val cs = MochiTheme.colorScheme
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Text(
+            text = label,
+            style = MochiTheme.textStyles.subhead,
+            color = cs.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.Medium),
+            color = cs.onSurface,
         )
     }
 }
