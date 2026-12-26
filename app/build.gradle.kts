@@ -104,7 +104,25 @@ android {
 
     lint {
         checkReleaseBuilds = false
-        abortOnError = false
+        abortOnError = true
+        // 将 mochi-compose 的 14 条 Warning 级规则升格为 error，避免非 Mochi 存量告警阻断构建；
+        // Informational 级规则（MochiFullWidthButton / MochiTooManyCards / MochiInlineMotion / MochiIconTextButton）保持提示。
+        error += setOf(
+            "MochiDefaultClickable",
+            "MochiDotJoinedText",
+            "MochiNestedCard",
+            "MochiMultipleHeroButtons",
+            "MochiGradientBackground",
+            "MochiEmojiText",
+            "MochiCircularCorner",
+            "MochiListRowPress",
+            "MochiUnauthorizedBorder",
+            "MochiUnauthorizedShadow",
+            "MochiHardcodedShadow",
+            "MochiInstantIcon",
+            "MochiInstantCounter",
+            "MochiDoubleSizeAnimation",
+        )
     }
 
     testOptions {

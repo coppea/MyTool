@@ -253,7 +253,7 @@ class GhpicStore(
                 }
 
                 _state.update {
-                    it.copy(uploadingLabel = "${index + 1}/${sources.size} · ${image.displayLabel}")
+                    it.copy(uploadingLabel = "${index + 1}/${sources.size} ${image.displayLabel}")
                 }
                 try {
                     val result = api.uploadImage(cfg, image.bytes, image.fileName)

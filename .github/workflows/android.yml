@@ -69,6 +69,15 @@ jobs:
           MIHOMO_BIN: /tmp/mihomo
         run: gradle testReleaseUnitTest lintRelease
 
+      - name: 上传 PR Lint 报告
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pr-lint-report
+          path: app/build/reports/lint-results-release.*
+          retention-days: 14
+          if-no-files-found: ignore
+
   build:
     name: 单测、打包与发布签名 APK
     if: github.event_name != 'pull_request'
@@ -128,7 +137,7 @@ jobs:
           chmod +x /tmp/mihomo
           /tmp/mihomo -v
 
-      - name: 运行 Release 单测
+      - name: 运行 Release 单测与 Lint
         if: steps.guard.outputs.has == 'true'
         env:
           MIHOMO_BIN: /tmp/mihomo
@@ -142,7 +151,16 @@ jobs:
           else
             MINIFY_FLAG="true"
           fi
-          gradle --no-configuration-cache testReleaseUnitTest -PreleaseMinify="$MINIFY_FLAG"
+          gradle --no-configuration-cache testReleaseUnitTest lintRelease -PreleaseMinify="$MINIFY_FLAG"
+
+      - name: 上传 Lint 报告
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mytool-lint-${{ steps.ver.outputs.tag }}
+          path: app/build/reports/lint-results-release.*
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: 清理临时 mihomo
         if: always()

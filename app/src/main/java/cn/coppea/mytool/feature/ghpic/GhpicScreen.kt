@@ -5,6 +5,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,8 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.coppea.mytool.core.theme.AppTone
 import cn.coppea.mytool.core.ui.ClipboardHelper
-import cn.coppea.mytool.core.ui.MochiPalette
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import kotlinx.collections.immutable.persistentListOf
@@ -60,6 +61,7 @@ import ui.feice.mochi.basic.mochiLightboxSource
 import ui.feice.mochi.basic.rememberMochiLightboxState
 import ui.feice.mochi.effect.glass.mochiBackdropSource
 import ui.feice.mochi.effect.glass.rememberMochiBackdrop
+import ui.feice.mochi.effect.glow.mochiPressIndication
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
 import ui.feice.mochi.list.MochiListSection
@@ -219,7 +221,7 @@ fun GhpicScreen(
                                 ) {
                                     MochiActivityIndicator(size = 18.dp, color = cs.onPrimary)
                                     Text(
-                                        text = "上传中 · $busyLabel",
+                                        text = "上传中，$busyLabel",
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -248,7 +250,7 @@ fun GhpicScreen(
                                 onClick = { store.setCompress(!state.compress) },
                             )
                             Text(
-                                text = if (state.compress) "原尺寸压缩 · GIF 自动跳过" else "原图直传 · 不转换格式",
+                                text = if (state.compress) "原尺寸压缩，GIF 自动跳过" else "原图直传，不转换格式",
                                 style = MochiTheme.textStyles.footnote,
                                 color = cs.onSurfaceVariant,
                                 maxLines = 1,
@@ -320,7 +322,10 @@ fun GhpicScreen(
                                         )
                                         .clip(cellShape)
                                         .background(cs.surfaceContainer)
-                                        .clickable { lightboxState.open(item.path) },
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = mochiPressIndication(cellShape),
+                                        ) { lightboxState.open(item.path) },
                                 ) {
                                     AsyncImage(
                                         model = item.url,
@@ -398,10 +403,10 @@ fun GhpicScreen(
                     disabledContent = Color.White.copy(alpha = 0.45f),
                 )
                 val dangerColors = baseColors.copy(
-                    container = MochiPalette.Red.dark.copy(alpha = 0.34f),
+                    container = AppTone.Red.dark.copy(alpha = 0.34f),
                     content = Color(0xFFFFB4AB),
-                    pressedContainer = MochiPalette.Red.dark.copy(alpha = 0.48f),
-                    disabledContainer = MochiPalette.Red.dark.copy(alpha = 0.18f),
+                    pressedContainer = AppTone.Red.dark.copy(alpha = 0.48f),
+                    disabledContainer = AppTone.Red.dark.copy(alpha = 0.18f),
                     disabledContent = Color(0xFFFFB4AB).copy(alpha = 0.45f),
                 )
                 Column(

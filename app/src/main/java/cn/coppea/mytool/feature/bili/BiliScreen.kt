@@ -25,8 +25,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
+import cn.coppea.mytool.core.theme.AppTone
+import cn.coppea.mytool.core.theme.appTone
+import cn.coppea.mytool.core.theme.softTint
 import cn.coppea.mytool.core.ui.ClipboardHelper
-import cn.coppea.mytool.core.ui.MochiPalette
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiBarIconButton
@@ -213,7 +215,7 @@ fun BiliScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     val subtitleEnabled = state.canUseSubtitle
-                    val red = MochiPalette.Red.resolve(cs.isDark)
+                    val red = appTone(AppTone.Red)
                     MochiChip(
                         label = "不用 AI 字幕",
                         selected = subtitleEnabled && state.skipAiSubtitle,
@@ -223,9 +225,9 @@ fun BiliScreen(
                     )
                     Text(
                         text = when {
-                            state.sessdataExpired -> "后端登录态已过期 · 将改用语音识别"
-                            state.sessdataConfigured == false -> "后端未配置登录态 · 默认走语音识别"
-                            state.skipAiSubtitle -> "跳过字幕走语音识别 · 提交后自动关闭"
+                            state.sessdataExpired -> "后端登录态已过期，将改用语音识别"
+                            state.sessdataConfigured == false -> "后端未配置登录态，默认走语音识别"
+                            state.skipAiSubtitle -> "跳过字幕走语音识别，提交后自动关闭"
                             else -> "默认优先读 B 站字幕"
                         },
                         style = MochiTheme.textStyles.footnote,
@@ -269,16 +271,16 @@ fun BiliScreen(
                     }
                 } else {
                     rows(filteredTasks, key = { it.key }) { task ->
-                        val red = MochiPalette.Red.resolve(cs.isDark)
+                        val red = appTone(AppTone.Red)
                         val tone = when (task.state) {
                             BiliTaskState.SUMMARY_READY -> when (task.imaOk) {
                                 false -> red
-                                else -> MochiPalette.Green.resolve(cs.isDark)
+                                else -> appTone(AppTone.Green)
                             }
-                            BiliTaskState.RUNNING -> MochiPalette.Blue.resolve(cs.isDark)
+                            BiliTaskState.RUNNING -> appTone(AppTone.Blue)
                             BiliTaskState.FAILED -> red
-                            BiliTaskState.PENDING -> MochiPalette.Amber.resolve(cs.isDark)
-                            else -> MochiPalette.Slate.resolve(cs.isDark)
+                            BiliTaskState.PENDING -> appTone(AppTone.Amber)
+                            else -> appTone(AppTone.Slate)
                         }
                         val removeAction = MochiSwipeAction(
                             label = "移除",
@@ -297,7 +299,7 @@ fun BiliScreen(
                                 status = {
                                     MochiListStatusChip(
                                         text = BiliRefs.stateLabel(task),
-                                        containerColor = tone.copy(alpha = if (cs.isDark) 0.20f else 0.12f),
+                                        containerColor = softTint(tone),
                                         contentColor = tone,
                                     )
                                 },

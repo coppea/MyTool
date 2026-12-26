@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,8 +45,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import cn.coppea.mytool.core.theme.AppTone
+import cn.coppea.mytool.core.theme.appTone
+import cn.coppea.mytool.core.theme.softNeutralTint
+import cn.coppea.mytool.core.theme.softTint
 import cn.coppea.mytool.core.ui.ClipboardHelper
-import cn.coppea.mytool.core.ui.MochiPalette
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiBarGroup
@@ -55,6 +59,7 @@ import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
+import ui.feice.mochi.effect.glow.mochiPressIndication
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiLazyCompactTitleScaffold
@@ -116,8 +121,8 @@ fun BiliDetailScreen(
     }
 
     val cs = MochiTheme.colorScheme
-    val amber = MochiPalette.Amber.resolve(cs.isDark)
-    val red = MochiPalette.Red.resolve(cs.isDark)
+    val amber = appTone(AppTone.Amber)
+    val red = appTone(AppTone.Red)
 
     MochiLazyCompactTitleScaffold(
         title = "总结",
@@ -276,8 +281,8 @@ fun BiliDetailScreen(
                 // Cardless selectable Markdown content stream directly on canvas
                 if (mdBlocks.isNotEmpty()) {
                     item(key = "md-body") {
-                        val codeBg = cs.onSurface.copy(alpha = if (cs.isDark) 0.14f else 0.08f)
-                        val quoteBg = cs.onSurface.copy(alpha = if (cs.isDark) 0.08f else 0.05f)
+                        val codeBg = softNeutralTint(strong = true)
+                        val quoteBg = softNeutralTint(strong = false)
                         val quoteBar = cs.primary.copy(alpha = 0.72f)
                         SelectionContainer {
                             Column(
@@ -571,12 +576,11 @@ private fun InlineBanner(
     text: String,
     tint: Color,
 ) {
-    val isDark = MochiTheme.colorScheme.isDark
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MochiRoundedRectangle(14.dp))
-            .background(tint.copy(alpha = if (isDark) 0.16f else 0.11f))
+            .background(softTint(tint, subtle = true))
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Text(
@@ -593,12 +597,15 @@ private fun TimestampPill(
     tint: Color,
     onClick: () -> Unit,
 ) {
-    val isDark = MochiTheme.colorScheme.isDark
     Box(
         modifier = Modifier
             .clip(MochiCapsule)
-            .background(tint.copy(alpha = if (isDark) 0.20f else 0.12f))
-            .clickable(onClick = onClick)
+            .background(softTint(tint))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = mochiPressIndication(MochiCapsule),
+                onClick = onClick,
+            )
             .padding(horizontal = 9.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {

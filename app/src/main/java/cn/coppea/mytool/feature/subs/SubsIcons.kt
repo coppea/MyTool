@@ -14,12 +14,11 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import cn.coppea.mytool.core.theme.softTint
 import cn.coppea.mytool.core.ui.MochiIconTileShape
-import cn.coppea.mytool.core.ui.MochiPalette
 import java.util.Locale
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.icons.rememberMochiLucideIcon
-import ui.feice.mochi.theme.MochiTheme
 
 data class SubsIconChoice(
     val key: String,
@@ -299,8 +298,7 @@ fun SubsIconTile(
     iconSize: Dp = 22.dp,
     modifier: Modifier = Modifier,
 ) {
-    val isDark = MochiTheme.colorScheme.isDark
-    val bg = accent.copy(alpha = if (isDark) 0.20f else 0.12f)
+    val bg = softTint(accent)
     Box(
         modifier = modifier
             .size(size)
@@ -324,9 +322,8 @@ fun SubsIconBadge(
     iconSize: Dp = 22.dp,
     modifier: Modifier = Modifier,
 ) {
-    val isDark = MochiTheme.colorScheme.isDark
     val hex = remember(item.id, item.color) { SubsCalculator.resolveColorHex(item) }
-    val accent = remember(hex, isDark) { MochiPalette.resolveHex(hex, isDark) }
+    val accent = rememberSubsColor(hex)
     val iconKey = remember(item.icon, item.name, item.kind) { SubsIcons.resolveIconKey(item) }
     val fallback = remember(item.kind) { SubsIcons.defaultForKind(item.kind) }
 

@@ -1,7 +1,6 @@
 package cn.coppea.mytool.feature.mail
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -34,9 +32,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import cn.coppea.mytool.core.theme.AppTone
+import cn.coppea.mytool.core.theme.appTone
 import cn.coppea.mytool.core.ui.ClipboardHelper
 import cn.coppea.mytool.core.ui.MochiIconTile
-import cn.coppea.mytool.core.ui.MochiPalette
 import cn.coppea.mytool.core.ui.MochiPill
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
@@ -65,11 +64,9 @@ import ui.feice.mochi.basic.MochiTextFieldDefaults
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.mochiSheetBackdrop
-import ui.feice.mochi.basic.rememberMochiSheetState
+import ui.feice.mochi.basic.rememberSaveableMochiSheetState
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
-import ui.feice.mochi.list.MochiListColors
-import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
@@ -78,6 +75,7 @@ import ui.feice.mochi.list.MochiSwipeRow
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiCompactTitleScaffold
 import ui.feice.mochi.shape.MochiRoundedRectangle
+import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
 
 private const val MAIL_PAGE_SIZE = 40
@@ -92,8 +90,8 @@ fun MailScreen(
 ) {
     val state by store.state.collectAsState()
     val scope = rememberCoroutineScope()
-    val createSheet = rememberMochiSheetState()
-    val detailSheet = rememberMochiSheetState()
+    val createSheet = rememberSaveableMochiSheetState()
+    val detailSheet = rememberSaveableMochiSheetState()
 
     var toInput by rememberSaveable { mutableStateOf("") }
     var subjectInput by rememberSaveable { mutableStateOf("") }
@@ -109,7 +107,7 @@ fun MailScreen(
     }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var shownCount by rememberSaveable { mutableIntStateOf(MAIL_PAGE_SIZE) }
-    var selectedItem by remember { mutableStateOf<MailItem?>(null) }
+    var selectedItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<MailItem?>(null) }
 
     LaunchedEffect(state.config.normalizedBase, state.config.apiToken) {
@@ -233,7 +231,7 @@ fun MailScreen(
                     Text(
                         text = "刷新失败（${state.listError}），以下为上次读取的结果。",
                         style = MochiTheme.textStyles.footnote,
-                        color = MochiPalette.Amber.resolve(cs.isDark),
+                        color = appTone(AppTone.Amber),
                         modifier = Modifier.padding(horizontal = 20.dp),
                     )
                 }
@@ -294,11 +292,11 @@ fun MailScreen(
                         }
 
                         else -> {
-                            val red = MochiPalette.Red.resolve(cs.isDark)
+                            val red = appTone(AppTone.Red)
                             val visibleItems = filteredItems.take(shownCount)
                             visibleItems.forEach { item ->
                                 val displayState = MailValidator.resolveState(item, nowMs)
-                                val (iconName, toneColor) = mailStateVisuals(displayState, cs.isDark)
+                                val (iconName, toneColor) = mailStateVisuals(displayState)
                                 val timeText = MailValidator.listTimeFor(item, nowMs)
                                 val deleteAction = MochiSwipeAction(
                                     label = "删除",
@@ -341,7 +339,7 @@ fun MailScreen(
                                             }
                                         },
                                         onClick = {
-                                            selectedItem = item
+                                            selectedItemId = item.id
                                             detailSheet.show()
                                         },
                                     )
@@ -364,8 +362,7 @@ fun MailScreen(
         // Create tracking pixel sheet
         MochiSheet(state = createSheet) {
             val cs = MochiTheme.colorScheme
-            val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
-            val sheetListColors = MochiListDefaults.colors(container = cardBg)
+            val cardBg = MochiDefaults.groupedContainer()
             val result = createdResult
 
             MochiSheetHeader(
@@ -422,7 +419,6 @@ fun MailScreen(
 
                         MochiListSection(
                             header = "可选信息",
-                            colors = sheetListColors,
                         ) {
                             MochiListTextFieldRow(
                                 label = "主题",
@@ -525,7 +521,6 @@ fun MailScreen(
                         MochiListSection(
                             header = "插入邮件",
                             footer = "QQ 邮箱选「网络照片」，163 选「网址 URL」，其他客户端用源代码粘贴 HTML。",
-                            colors = sheetListColors,
                         ) {
                             PixelCopyRow(
                                 title = "复制像素链接",
@@ -563,10 +558,11 @@ fun MailScreen(
 
         // Record detail sheet
         MochiSheet(state = detailSheet) {
-            val item = selectedItem?.let { sel -> state.items.find { it.id == sel.id } ?: sel }
+            val item = remember(selectedItemId, state.items) {
+                selectedItemId?.let { id -> state.items.find { it.id == id } }
+            }
             val cs = MochiTheme.colorScheme
-            val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
-            val sheetListColors = MochiListDefaults.colors(container = cardBg)
+            val cardBg = MochiDefaults.groupedContainer()
 
             MochiSheetHeader(
                 title = "追踪详情",
@@ -582,7 +578,7 @@ fun MailScreen(
             MochiSheetContent {
                 if (item == null) return@MochiSheetContent
                 val displayState = MailValidator.resolveState(item, nowMs)
-                val (iconName, toneColor) = mailStateVisuals(displayState, cs.isDark)
+                val (iconName, toneColor) = mailStateVisuals(displayState)
                 val artifact = state.createdArtifacts[item.id]
                 val pixelUrl = artifact?.url?.takeIf { it.isNotBlank() } ?: item.url
                 val pixelHtml = artifact?.html?.takeIf { it.isNotBlank() }
@@ -632,7 +628,7 @@ fun MailScreen(
                                 if (item.sameOffice) {
                                     MochiPill(
                                         text = "同公司",
-                                        tint = MochiPalette.Blue.resolve(cs.isDark),
+                                        tint = appTone(AppTone.Blue),
                                     )
                                 }
                             }
@@ -640,13 +636,12 @@ fun MailScreen(
                     }
 
                     if (displayState == MailDisplayState.OPENED) {
-                        MailStatsSection(item = item, colors = sheetListColors)
-                        MailCluesSection(item = item, colors = sheetListColors)
-                        MailInfoSection(item = item, colors = sheetListColors)
+                        MailStatsSection(item = item)
+                        MailCluesSection(item = item)
+                        MailInfoSection(item = item)
                         MailPixelSection(
                             pixelUrl = pixelUrl,
                             pixelHtml = pixelHtml,
-                            colors = sheetListColors,
                             clipboardHelper = clipboardHelper,
                             toast = toast,
                         )
@@ -654,15 +649,14 @@ fun MailScreen(
                         MailPixelSection(
                             pixelUrl = pixelUrl,
                             pixelHtml = pixelHtml,
-                            colors = sheetListColors,
                             clipboardHelper = clipboardHelper,
                             toast = toast,
                         )
-                        MailStatsSection(item = item, colors = sheetListColors)
-                        MailInfoSection(item = item, colors = sheetListColors)
+                        MailStatsSection(item = item)
+                        MailInfoSection(item = item)
                     }
 
-                    MochiListSection(colors = sheetListColors) {
+                    MochiListSection {
                         MochiListButton(
                             text = "删除记录",
                             destructive = true,
@@ -694,7 +688,7 @@ fun MailScreen(
                 scope.launch {
                     store.delete(id)
                         .onSuccess {
-                            if (selectedItem?.id == id) selectedItem = null
+                            if (selectedItemId == id) selectedItemId = null
                             toast.show("已删除")
                         }
                         .onFailure { err ->
@@ -706,28 +700,26 @@ fun MailScreen(
     )
 }
 
+@Composable
 private fun mailStateVisuals(
     displayState: MailDisplayState,
-    isDark: Boolean,
 ): Pair<String, Color> = when (displayState) {
-    MailDisplayState.OPENED -> "mail-open" to MochiPalette.Green.resolve(isDark)
-    MailDisplayState.COOLDOWN -> "clock" to MochiPalette.Amber.resolve(isDark)
-    MailDisplayState.WAITING -> "mail" to MochiPalette.Slate.resolve(isDark)
+    MailDisplayState.OPENED -> "mail-open" to appTone(AppTone.Green)
+    MailDisplayState.COOLDOWN -> "clock" to appTone(AppTone.Amber)
+    MailDisplayState.WAITING -> "mail" to appTone(AppTone.Slate)
 }
 
 @Composable
 private fun MailStatsSection(
     item: MailItem,
-    colors: MochiListColors,
 ) {
-    val cs = MochiTheme.colorScheme
-    MochiListSection(header = "追踪状态", colors = colors) {
+    MochiListSection(header = "追踪状态") {
         DetailValueRow("打开次数", "${item.openCount} 次")
         if (item.firstOpenAt > 0L) {
             DetailValueRow(
                 label = "首次打开",
                 value = MailValidator.firstOpenDisplay(item),
-                valueColor = MochiPalette.Green.resolve(cs.isDark),
+                valueColor = appTone(AppTone.Green),
             )
         }
         if (item.lastOpenAt > 0L && item.lastOpenAt != item.firstOpenAt) {
@@ -746,7 +738,6 @@ private fun MailStatsSection(
 @Composable
 private fun MailCluesSection(
     item: MailItem,
-    colors: MochiListColors,
 ) {
     val hasClues = item.opened && (
         item.firstGeo.isNotBlank() ||
@@ -756,7 +747,7 @@ private fun MailCluesSection(
             item.firstUa.isNotBlank()
         )
     if (!hasClues) return
-    MochiListSection(header = "首次打开线索", colors = colors) {
+    MochiListSection(header = "首次打开线索") {
         if (item.firstGeo.isNotBlank()) DetailValueRow("地区", item.firstGeo)
         if (item.firstIsp.isNotBlank()) DetailValueRow("运营商", item.firstIsp)
         if (item.firstIp.isNotBlank()) DetailValueRow("IP", item.firstIp)
@@ -768,11 +759,10 @@ private fun MailCluesSection(
 @Composable
 private fun MailInfoSection(
     item: MailItem,
-    colors: MochiListColors,
 ) {
     val hasAnyInfo = item.subject.isNotBlank() || item.note.isNotBlank() || item.createdAt > 0L
     if (!hasAnyInfo) return
-    MochiListSection(header = "邮件信息", colors = colors) {
+    MochiListSection(header = "邮件信息") {
         if (item.subject.isNotBlank()) DetailMultilineRow("主题", item.subject)
         if (item.note.isNotBlank()) DetailMultilineRow("备注", item.note)
         if (item.createdAt > 0L) DetailValueRow("创建时间", MailValidator.formatTime(item.createdAt))
@@ -783,12 +773,11 @@ private fun MailInfoSection(
 private fun MailPixelSection(
     pixelUrl: String,
     pixelHtml: String,
-    colors: MochiListColors,
     clipboardHelper: ClipboardHelper,
     toast: MochiToastState,
 ) {
     if (pixelUrl.isBlank()) return
-    MochiListSection(header = "像素代码", colors = colors) {
+    MochiListSection(header = "像素代码") {
         PixelCopyRow(
             title = "复制像素链接",
             preview = pixelUrl,
@@ -820,36 +809,12 @@ private fun PixelCopyRow(
     onClick: () -> Unit,
 ) {
     val cs = MochiTheme.colorScheme
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = MochiListDefaults.RowMinHeight)
-            .clickable(onClick = onClick)
-            .padding(horizontal = MochiListDefaults.RowPadding, vertical = 12.dp),
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(MochiListDefaults.SupportingTextGap),
-            modifier = Modifier.weight(1f),
-        ) {
-            Text(
-                text = title,
-                style = MochiTheme.textStyles.body,
-                color = cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = preview.replace(' ', '\u00A0'),
-                style = MochiTheme.textStyles.footnote,
-                color = cs.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        MochiLucideIcon(iconName, size = 18.dp, tint = cs.primary)
-    }
+    MochiListRow(
+        title = title,
+        subtitle = preview.replace(' ', '\u00A0'),
+        trailing = { MochiLucideIcon(iconName, size = 18.dp, tint = cs.primary) },
+        onClick = onClick,
+    )
 }
 
 @Composable

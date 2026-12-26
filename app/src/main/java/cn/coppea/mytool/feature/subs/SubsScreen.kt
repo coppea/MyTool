@@ -33,8 +33,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.coppea.mytool.core.theme.AppTone
+import cn.coppea.mytool.core.theme.appTone
+import cn.coppea.mytool.core.theme.softTint
+import cn.coppea.mytool.core.theme.surfaceVariantTint
 import cn.coppea.mytool.core.ui.ClipboardHelper
-import cn.coppea.mytool.core.ui.MochiPalette
 import cn.coppea.mytool.core.ui.MochiPill
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
@@ -57,7 +60,7 @@ import ui.feice.mochi.basic.MochiSheetHeader
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.mochiSheetBackdrop
-import ui.feice.mochi.basic.rememberMochiSheetState
+import ui.feice.mochi.basic.rememberSaveableMochiSheetState
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
 import ui.feice.mochi.list.MochiListDefaults
@@ -85,11 +88,11 @@ fun SubsScreen(
     val state by store.state.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val detailSheet = rememberMochiSheetState()
+    val detailSheet = rememberSaveableMochiSheetState()
 
     var periodTab by rememberSaveable { mutableIntStateOf(0) } // 0 = 每月, 1 = 每年
     var selectedKindWire by rememberSaveable { mutableStateOf("") } // "" = 全部
-    var detailItem by remember { mutableStateOf<SubsItem?>(null) }
+    var detailItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<SubsItem?>(null) }
 
     LaunchedEffect(state.config.normalizedBase, state.config.apiToken) {
@@ -198,7 +201,7 @@ fun SubsScreen(
                 val parts = mutableListOf<String>()
                 if (summary.thisMonthExpense > 0.0) parts.add("本月应付 ${SubsCalculator.fmtMoney(summary.thisMonthExpense)}")
                 if (summary.thisMonthIncome > 0.0) parts.add("本月应收 ${SubsCalculator.fmtMoney(summary.thisMonthIncome)}")
-                parts.joinToString(" · ")
+                parts.joinToString("，")
             }
 
             MochiListSection(
@@ -237,9 +240,9 @@ fun SubsScreen(
 
                     else -> {
                         val cs = MochiTheme.colorScheme
-                        val red = MochiPalette.Red.resolve(cs.isDark)
-                        val amber = MochiPalette.Amber.resolve(cs.isDark)
-                        val green = MochiPalette.Green.resolve(cs.isDark)
+                        val red = appTone(AppTone.Red)
+                        val amber = appTone(AppTone.Amber)
+                        val green = appTone(AppTone.Green)
                         filteredItems.forEach { item ->
                             val status = SubsCalculator.statusOf(item)
                             val isIncome = SubsDirection.fromWire(item.direction) == SubsDirection.INCOME
@@ -261,7 +264,7 @@ fun SubsScreen(
                                     subtitle = if (hasAlertChip) {
                                         SubsCalculator.periodLabel(item)
                                     } else {
-                                        "${SubsCalculator.periodLabel(item)} · ${status.text}"
+                                        "${SubsCalculator.periodLabel(item)}，${status.text}"
                                     },
                                     chevron = true,
                                     leadingStyle = MochiListLeadingStyle.Tile,
@@ -282,7 +285,7 @@ fun SubsScreen(
                                         {
                                             MochiListStatusChip(
                                                 text = status.text,
-                                                containerColor = toneColor.copy(alpha = if (cs.isDark) 0.22f else 0.12f),
+                                                containerColor = softTint(toneColor),
                                                 contentColor = toneColor,
                                             )
                                         }
@@ -290,7 +293,7 @@ fun SubsScreen(
                                         null
                                     },
                                     onClick = {
-                                        detailItem = item
+                                        detailItemId = item.id
                                         detailSheet.show()
                                     },
                                 )
@@ -302,7 +305,9 @@ fun SubsScreen(
         }
 
         // Read-only detail sheet
-        val selected = detailItem
+        val selected = remember(detailItemId, state.items) {
+            detailItemId?.let { id -> state.items.find { it.id == id } }
+        }
         MochiSheet(state = detailSheet) {
             if (selected != null) {
                 MochiSheetHeader(
@@ -331,7 +336,6 @@ fun SubsScreen(
                             scope.launch {
                                 store.renewWithNextPrice(selected.id)
                                     .onSuccess { updated ->
-                                        detailItem = updated
                                         toast.show("已按新价更新", subtitle = SubsCalculator.fmtMoney(updated.price))
                                     }
                                     .onFailure { err ->
@@ -379,7 +383,7 @@ fun SubsScreen(
                 pendingDelete = null
                 scope.launch {
                     store.delete(id)
-                        .onSuccess { toast.show("已删除 · $name") }
+                        .onSuccess { toast.show("已删除订阅", subtitle = name) }
                         .onFailure { err -> toast.show("删除失败", subtitle = err.message) }
                 }
             },
@@ -398,7 +402,7 @@ private fun HeroSummaryCard(
     val net = if (yearlyMode) summary.yearlyNet else summary.monthlyNet
     val exp = if (yearlyMode) summary.yearlyExpense else summary.monthlyExpense
     val inc = if (yearlyMode) summary.yearlyIncome else summary.monthlyIncome
-    val green = MochiPalette.Green.resolve(cs.isDark)
+    val green = appTone(AppTone.Green)
 
     Column(
         modifier = Modifier
@@ -463,12 +467,12 @@ private fun SubsDetailBody(
     onCopyField: (SubsField) -> Unit,
 ) {
     val cs = MochiTheme.colorScheme
-    val red = MochiPalette.Red.resolve(cs.isDark)
-    val amber = MochiPalette.Amber.resolve(cs.isDark)
-    val green = MochiPalette.Green.resolve(cs.isDark)
-    val blue = MochiPalette.Blue.resolve(cs.isDark)
+    val red = appTone(AppTone.Red)
+    val amber = appTone(AppTone.Amber)
+    val green = appTone(AppTone.Green)
+    val blue = appTone(AppTone.Blue)
     val hex = remember(item.id, item.color) { SubsCalculator.resolveColorHex(item) }
-    val accent = remember(hex, cs.isDark) { MochiPalette.resolveHex(hex, cs.isDark) }
+    val accent = rememberSubsColor(hex)
     val kindLabel = SubsKind.fromWire(item.kind).label
     val isIncome = SubsDirection.fromWire(item.direction) == SubsDirection.INCOME
     val dirLabel = SubsDirection.fromWire(item.direction).label
@@ -478,7 +482,7 @@ private fun SubsDetailBody(
     val hasRateUntil = !item.once && item.rateUntil.isNotBlank()
     val hasNextPrice = hasRateUntil && nextPriceVal != null
 
-    val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
+    val cardBg = MochiDefaults.groupedContainer()
     val detailListColors = MochiListDefaults.colors(
         container = cardBg,
         content = cs.onSurfaceVariant,
@@ -490,9 +494,9 @@ private fun SubsDetailBody(
         SubsStatusTone.NORMAL -> cs.onSurfaceVariant
     }
     val statusBg = when (status.tone) {
-        SubsStatusTone.ERROR -> red.copy(alpha = if (cs.isDark) 0.22f else 0.12f)
-        SubsStatusTone.WARN -> amber.copy(alpha = if (cs.isDark) 0.22f else 0.12f)
-        SubsStatusTone.NORMAL -> cs.surfaceVariant.copy(alpha = if (cs.isDark) 0.55f else 0.7f)
+        SubsStatusTone.ERROR -> softTint(red)
+        SubsStatusTone.WARN -> softTint(amber)
+        SubsStatusTone.NORMAL -> surfaceVariantTint()
     }
     val dateValueColor = when (status.tone) {
         SubsStatusTone.ERROR -> red
@@ -660,7 +664,7 @@ private fun SubsDetailBody(
                             DetailValueText(
                                 text = item.rateUntil,
                                 color = amber,
-                                subtitle = if (rateHint.isNotBlank()) "$rateHint · 价格待定" else "价格待定",
+                                subtitle = if (rateHint.isNotBlank()) "$rateHint，价格待定" else "价格待定",
                             )
                         },
                     )

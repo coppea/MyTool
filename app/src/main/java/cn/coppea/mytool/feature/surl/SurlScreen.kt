@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,8 +38,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import cn.coppea.mytool.core.theme.AppTone
+import cn.coppea.mytool.core.theme.appTone
+import cn.coppea.mytool.core.theme.softNeutralTint
 import cn.coppea.mytool.core.ui.ClipboardHelper
-import cn.coppea.mytool.core.ui.MochiPalette
 import cn.coppea.mytool.core.ui.MochiPill
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
@@ -64,6 +67,7 @@ import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.mochiSheetBackdrop
 import ui.feice.mochi.basic.rememberSaveableMochiSheetState
+import ui.feice.mochi.effect.glow.mochiPressIndication
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
 import ui.feice.mochi.list.MochiListDefaults
@@ -186,8 +190,8 @@ fun SurlScreen(
     }
 
     val cs = MochiTheme.colorScheme
-    val blue = MochiPalette.Blue.resolve(cs.isDark)
-    val red = MochiPalette.Red.resolve(cs.isDark)
+    val blue = appTone(AppTone.Blue)
+    val red = appTone(AppTone.Red)
 
     Box(
         modifier = Modifier
@@ -271,7 +275,7 @@ fun SurlScreen(
                     Text(
                         text = "刷新失败（${state.listError}），以下为上次读取的结果。",
                         style = MochiTheme.textStyles.footnote,
-                        color = MochiPalette.Amber.resolve(cs.isDark),
+                        color = appTone(AppTone.Amber),
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }
@@ -608,7 +612,7 @@ fun SurlScreen(
                     store.delete(slug)
                         .onSuccess {
                             expandedSlugs = expandedSlugs - slug
-                            toast.show("已删除 · $slug")
+                            toast.show("已删除短链", subtitle = slug)
                         }
                         .onFailure { err -> toast.show("删除失败", subtitle = err.message) }
                 }
@@ -638,6 +642,8 @@ private fun SurlLinkRow(
             .fillMaxWidth()
             .heightIn(min = MochiListDefaults.RowMinHeight)
             .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = mochiPressIndication(),
                 onClick = onCopyShort,
                 onLongClick = if (canExpand) onToggleExpand else null,
             )
@@ -711,23 +717,30 @@ private fun SurlLinkRow(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(24.dp)
+                        .size(36.dp)
                         .clip(MochiCapsule)
-                        .background(
-                            if (expanded) {
-                                cs.onSurface.copy(alpha = if (cs.isDark) 0.14f else 0.08f)
-                            } else {
-                                Color.Transparent
-                            },
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = mochiPressIndication(MochiCapsule),
+                            onClick = onToggleExpand,
                         )
-                        .clickable(onClick = onToggleExpand)
                         .semantics { contentDescription = if (expanded) "收起网址" else "展开完整网址" },
                 ) {
-                    MochiLucideIcon(
-                        name = if (expanded) "chevron-up" else "chevron-down",
-                        size = 14.dp,
-                        tint = cs.onSurfaceVariant,
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(MochiCapsule)
+                            .background(
+                                if (expanded) softNeutralTint(strong = true) else Color.Transparent,
+                            ),
+                    ) {
+                        MochiLucideIcon(
+                            name = if (expanded) "chevron-up" else "chevron-down",
+                            size = 14.dp,
+                            tint = cs.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

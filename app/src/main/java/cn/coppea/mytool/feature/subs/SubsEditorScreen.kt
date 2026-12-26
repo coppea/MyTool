@@ -1,7 +1,7 @@
 package cn.coppea.mytool.feature.subs
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -25,20 +26,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import cn.coppea.mytool.core.theme.softNeutralTint
+import cn.coppea.mytool.core.theme.softTint
 import cn.coppea.mytool.core.ui.MochiIconTileShape
-import cn.coppea.mytool.core.ui.MochiPalette
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiBarButton
+import ui.feice.mochi.basic.MochiButtonDefaults
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiChip
 import ui.feice.mochi.basic.MochiDialog
 import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
+import ui.feice.mochi.basic.MochiIconButton
 import ui.feice.mochi.basic.MochiListTextFieldRow
 import ui.feice.mochi.basic.MochiSegmentedControl
 import ui.feice.mochi.basic.MochiSegmentedDefaults
@@ -46,7 +53,9 @@ import ui.feice.mochi.basic.MochiStepper
 import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
-import ui.feice.mochi.basic.rememberMochiSheetState
+import ui.feice.mochi.basic.rememberSaveableMochiSheetState
+import ui.feice.mochi.effect.glow.mochiPressIndication
+import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
 import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListPickerRow
@@ -56,14 +65,12 @@ import ui.feice.mochi.list.mochiListDivider
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.picker.MochiColorWell
 import ui.feice.mochi.picker.MochiDateField
-import ui.feice.mochi.shape.MochiCapsule
-import ui.feice.mochi.shape.mochiBorder
 import ui.feice.mochi.theme.MochiTheme
 import java.time.LocalDate
 import java.util.Locale
 import java.util.UUID
 
-private val PaletteColors: List<Color> = SubsCalculator.PALETTE.map(MochiPalette::parseHex)
+private val PaletteColors: List<Color> = SubsCalculator.PALETTE.map(SubsPalette::parseHex)
 
 private data class DraftField(
     val uid: Long,
@@ -147,11 +154,8 @@ fun SubsEditorScreen(
     var errorText by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
 
-    val isDark = MochiTheme.colorScheme.isDark
-    val colorSheetState = rememberMochiSheetState()
-    val effectiveColor = remember(customColorHex, existing?.id, isDark) {
-        MochiPalette.resolveHex(customColorHex.ifBlank { SubsCalculator.PALETTE[0] }, isDark)
-    }
+    val colorSheetState = rememberSaveableMochiSheetState()
+    val effectiveColor = rememberSubsColor(customColorHex.ifBlank { SubsCalculator.PALETTE[0] })
     val previewIconKey = remember(selectedIcon, name, kindIdx) {
         selectedIcon.ifBlank {
             SubsIcons.inferFromName(name) ?: SubsIcons.defaultForKind(SubsKind.entries[kindIdx].wire)
@@ -420,17 +424,17 @@ fun SubsEditorScreen(
                 MochiListRow(
                     title = "字段 ${index + 1}",
                     trailing = {
-                        Text(
-                            text = "删除",
-                            style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
-                            color = MochiTheme.colorScheme.error,
-                            modifier = Modifier
-                                .clickable {
-                                    fields = fields.filterNot { it.uid == field.uid }
-                                    errorText = null
-                                }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                        )
+                        MochiIconButton(
+                            onClick = {
+                                fields = fields.filterNot { it.uid == field.uid }
+                                errorText = null
+                            },
+                            style = MochiButtonStyle.Tonal,
+                            size = MochiButtonDefaults.IconSizeSmall,
+                            modifier = Modifier.semantics { contentDescription = "删除字段 ${index + 1}" },
+                        ) {
+                            MochiLucideIcon("trash-2", size = 16.dp, tint = MochiTheme.colorScheme.error)
+                        }
                     },
                 )
                 MochiListTextFieldRow(
@@ -485,9 +489,9 @@ fun SubsEditorScreen(
             MochiListRow(
                 title = "图标",
                 subtitle = if (selectedIcon.isBlank()) {
-                    "自动匹配 · ${SubsIcons.labelFor(previewIconKey) ?: "默认"}"
+                    "自动匹配（${SubsIcons.labelFor(previewIconKey) ?: "默认"}）"
                 } else {
-                    "已选 · ${SubsIcons.labelFor(selectedIcon) ?: selectedIcon}"
+                    "已选 ${SubsIcons.labelFor(selectedIcon) ?: selectedIcon}"
                 },
                 leadingStyle = MochiListLeadingStyle.Tile,
                 leadingSize = 38.dp,
@@ -501,20 +505,11 @@ fun SubsEditorScreen(
                 },
                 trailing = if (selectedIcon.isNotBlank()) {
                     {
-                        val cs = MochiTheme.colorScheme
-                        Box(
-                            modifier = Modifier
-                                .clip(MochiCapsule)
-                                .background(cs.surfaceVariant.copy(alpha = if (cs.isDark) 0.55f else 0.75f))
-                                .clickable { selectedIcon = "" }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = "自动",
-                                style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
-                                color = cs.onSurfaceVariant,
-                            )
-                        }
+                        MochiChip(
+                            label = "自动",
+                            selected = false,
+                            onClick = { selectedIcon = "" },
+                        )
                     }
                 } else {
                     null
@@ -606,15 +601,10 @@ private fun SubsIconPickerGrid(
                         val isExplicit = choice.key == selectedIcon
                         val isAutoActive = selectedIcon.isBlank() && choice.key == autoIcon
                         val isActive = isExplicit || isAutoActive
-                        val bg = if (isActive) {
-                            accent.copy(alpha = if (cs.isDark) 0.22f else 0.12f)
-                        } else {
-                            cs.surfaceVariant.copy(alpha = if (cs.isDark) 0.35f else 0.45f)
-                        }
-                        val ringColor = when {
-                            isExplicit -> accent
-                            isAutoActive -> accent.copy(alpha = 0.45f)
-                            else -> null
+                        val bg = when {
+                            isExplicit -> softTint(accent)
+                            isAutoActive -> softTint(accent, subtle = true)
+                            else -> softNeutralTint(strong = true)
                         }
 
                         Box(
@@ -622,14 +612,13 @@ private fun SubsIconPickerGrid(
                                 .size(44.dp)
                                 .clip(MochiIconTileShape)
                                 .background(bg)
-                                .let { base ->
-                                    if (ringColor != null) {
-                                        base.mochiBorder(1.5.dp, ringColor, MochiIconTileShape)
-                                    } else {
-                                        base
-                                    }
-                                }
-                                .clickable { onSelect(choice.key) }
+                                .selectable(
+                                    selected = isActive,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = mochiPressIndication(MochiIconTileShape),
+                                    role = Role.RadioButton,
+                                    onClick = { onSelect(choice.key) },
+                                )
                                 .semantics { contentDescription = choice.label },
                             contentAlignment = Alignment.Center,
                         ) {

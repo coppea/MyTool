@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,8 +42,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.coppea.mytool.core.theme.AppTone
+import cn.coppea.mytool.core.theme.appTone
+import cn.coppea.mytool.core.theme.softTint
 import cn.coppea.mytool.core.ui.ClipboardHelper
-import cn.coppea.mytool.core.ui.MochiPalette
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.collections.immutable.persistentListOf
@@ -66,7 +69,7 @@ import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.mochiSheetBackdrop
-import ui.feice.mochi.basic.rememberMochiSheetState
+import ui.feice.mochi.basic.rememberSaveableMochiSheetState
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
 import ui.feice.mochi.list.MochiListRow
@@ -94,21 +97,21 @@ fun GistScreen(
     val state by store.state.collectAsState()
     val scope = rememberCoroutineScope()
 
-    val pasteSheet = rememberMochiSheetState()
-    val editProxySheet = rememberMochiSheetState()
-    val anchorPickerSheet = rememberMochiSheetState()
-    val addAnchorSheet = rememberMochiSheetState()
-    val groupSheet = rememberMochiSheetState()
-    val switcherSheet = rememberMochiSheetState()
+    val pasteSheet = rememberSaveableMochiSheetState()
+    val editProxySheet = rememberSaveableMochiSheetState()
+    val anchorPickerSheet = rememberSaveableMochiSheetState()
+    val addAnchorSheet = rememberSaveableMochiSheetState()
+    val groupSheet = rememberSaveableMochiSheetState()
+    val switcherSheet = rememberSaveableMochiSheetState()
 
     var editingProxy by remember { mutableStateOf<MihomoProxyItem?>(null) }
     var editingAnchor by remember { mutableStateOf<MihomoAnchorItem?>(null) }
-    var editingGroupLine by remember { mutableStateOf<Int?>(null) }
-    var regionalExpanded by remember { mutableStateOf(false) }
+    var editingGroupLine by rememberSaveable { mutableStateOf<Int?>(null) }
+    var regionalExpanded by rememberSaveable { mutableStateOf(false) }
 
     var preflightIssues by remember { mutableStateOf<List<MihomoPreflightIssue>?>(null) }
-    var wordWrap by remember { mutableStateOf(false) }
-    var activeJumpKey by remember { mutableStateOf("proxies") }
+    var wordWrap by rememberSaveable { mutableStateOf(false) }
+    var activeJumpKey by rememberSaveable { mutableStateOf("proxies") }
 
     LaunchedEffect(state.config.normalizedToken, state.config.normalizedGistId) {
         if (state.config.isReady) {
@@ -118,7 +121,6 @@ fun GistScreen(
 
     val cs = MochiTheme.colorScheme
     val ts = MochiTheme.textStyles
-    val isDark = cs.isDark
 
     val mihomoDoc = remember(state.draftContent, state.isMihomoFile) {
         if (state.isMihomoFile) MihomoConfigPatcher.parse(state.draftContent) else null
@@ -160,7 +162,7 @@ fun GistScreen(
     }
 
     val topSubtitle = when {
-        state.activeFile?.truncated == true -> "只读 · 超过 1 MB"
+        state.activeFile?.truncated == true -> "只读，超过 1 MB"
         state.isOverLimit -> "超过 1 MB 上限"
         state.isDirty -> "未保存改动"
         else -> null
@@ -426,7 +428,7 @@ fun GistScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .background(if (isDark) cs.background else cs.surfaceContainerLowest),
+                            .background(MochiDefaults.groupedContainer()),
                     ) {
                         BasicTextField(
                             value = fieldValue,
@@ -480,7 +482,7 @@ fun GistScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (isDark) cs.surfaceContainer else cs.surfaceContainerLowest)
+                            .background(MochiDefaults.groupedContainer())
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                         Row(
@@ -494,12 +496,12 @@ fun GistScreen(
                                 color = if (state.isOverLimit) cs.error else cs.onSurfaceVariant,
                             )
                             if (state.isMihomoFile) {
-                                val warnTone = MochiPalette.Amber.resolve(isDark)
-                                val okTone = MochiPalette.Green.resolve(isDark)
+                                val warnTone = appTone(AppTone.Amber)
+                                val okTone = appTone(AppTone.Green)
                                 val tone = if (liveIssues.isNotEmpty()) warnTone else okTone
                                 MochiListStatusChip(
                                     text = if (liveIssues.isNotEmpty()) "${liveIssues.size} 提醒" else "就绪",
-                                    containerColor = tone.copy(alpha = if (isDark) 0.20f else 0.12f),
+                                    containerColor = softTint(tone),
                                     contentColor = tone,
                                 )
                             }
@@ -620,7 +622,7 @@ fun GistScreen(
                                 Text(
                                     text = "文件超过 1 MB 被 GitHub 截断，已切换为只读模式以防误覆盖。",
                                     style = ts.footnote,
-                                    color = MochiPalette.Amber.resolve(isDark),
+                                    color = appTone(AppTone.Amber),
                                 )
                             } else if (!state.error.isNullOrBlank()) {
                                 Text(
@@ -642,11 +644,11 @@ fun GistScreen(
                             parsed.proxies,
                             key = { "p-${it.lineIndex}-${it.name}" },
                         ) { proxy ->
-                            val red = MochiPalette.Red.resolve(isDark)
+                            val red = appTone(AppTone.Red)
                             val tone = when {
-                                !proxy.enabled -> MochiPalette.Slate.resolve(isDark)
-                                proxy.type == "vless" -> MochiPalette.Purple.resolve(isDark)
-                                else -> MochiPalette.Blue.resolve(isDark)
+                                !proxy.enabled -> appTone(AppTone.Slate)
+                                proxy.type == "vless" -> appTone(AppTone.Purple)
+                                else -> appTone(AppTone.Blue)
                             }
                             val sub = listOfNotNull(
                                 proxy.comment.takeIf { it.isNotBlank() },
@@ -669,7 +671,7 @@ fun GistScreen(
                                     status = {
                                         MochiListStatusChip(
                                             text = if (proxy.enabled) proxy.type.uppercase() else "已注释",
-                                            containerColor = tone.copy(alpha = if (isDark) 0.20f else 0.12f),
+                                            containerColor = softTint(tone),
                                             contentColor = tone,
                                         )
                                     },
@@ -717,10 +719,10 @@ fun GistScreen(
                         ) { anchor ->
                             val targetProxy = proxyByName[anchor.target]
                             val (badgeText, badgeTone) = when {
-                                !anchor.enabled -> "已注释" to MochiPalette.Slate.resolve(isDark)
-                                targetProxy == null -> "未匹配" to MochiPalette.Amber.resolve(isDark)
-                                !targetProxy.enabled -> "已停用" to MochiPalette.Amber.resolve(isDark)
-                                else -> targetProxy.type.uppercase() to MochiPalette.Green.resolve(isDark)
+                                !anchor.enabled -> "已注释" to appTone(AppTone.Slate)
+                                targetProxy == null -> "未匹配" to appTone(AppTone.Amber)
+                                !targetProxy.enabled -> "已停用" to appTone(AppTone.Amber)
+                                else -> targetProxy.type.uppercase() to appTone(AppTone.Green)
                             }
                             MochiListRow(
                                 title = "*${anchor.alias} → ${anchor.target}",
@@ -728,7 +730,7 @@ fun GistScreen(
                                 status = {
                                     MochiListStatusChip(
                                         text = badgeText,
-                                        containerColor = badgeTone.copy(alpha = if (isDark) 0.20f else 0.12f),
+                                        containerColor = softTint(badgeTone),
                                         contentColor = badgeTone,
                                     )
                                 },
@@ -774,9 +776,9 @@ fun GistScreen(
                             key = { "g-${it.lineIndex}-${it.name}" },
                         ) { group ->
                             val badgeTone = when {
-                                group.modeDetail.contains("*pf") -> MochiPalette.Blue.resolve(isDark)
-                                group.modeDetail.contains("*pg") -> MochiPalette.Green.resolve(isDark)
-                                else -> MochiPalette.Slate.resolve(isDark)
+                                group.modeDetail.contains("*pf") -> appTone(AppTone.Blue)
+                                group.modeDetail.contains("*pg") -> appTone(AppTone.Green)
+                                else -> appTone(AppTone.Slate)
                             }
                             val memberSummary = group.members?.joinToString("  ") { token ->
                                 resolveMemberDisplay(token, anchorByAlias, proxyByName).first
@@ -793,11 +795,11 @@ fun GistScreen(
                                 title = group.name,
                                 subtitle = memberSummary,
                                 status = {
+                                    val chipTone = if (hasMemberWarning) appTone(AppTone.Amber) else badgeTone
                                     MochiListStatusChip(
-                                        text = if (hasMemberWarning) "${group.modeBadge} · 需检查" else group.modeBadge,
-                                        containerColor = (if (hasMemberWarning) MochiPalette.Amber.resolve(isDark) else badgeTone)
-                                            .copy(alpha = if (isDark) 0.20f else 0.12f),
-                                        contentColor = if (hasMemberWarning) MochiPalette.Amber.resolve(isDark) else badgeTone,
+                                        text = if (hasMemberWarning) "${group.modeBadge}，需检查" else group.modeBadge,
+                                        containerColor = softTint(chipTone),
+                                        contentColor = chipTone,
                                     )
                                 },
                                 trailing = if (group.isRegional) {

@@ -1,14 +1,14 @@
 package cn.coppea.mytool.feature.home
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,6 +18,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -30,10 +31,12 @@ import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiSurface
 import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
+import ui.feice.mochi.effect.glow.mochiPressIndication
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.navigation.MochiLargeTitleScaffold
 import ui.feice.mochi.navigation.mochiNavSource
+import ui.feice.mochi.shape.MochiCapsule
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import ui.feice.mochi.theme.MochiDefaults
 import ui.feice.mochi.theme.MochiTheme
@@ -68,9 +71,7 @@ fun HomeScreen(
                         FeatureTile(
                             feature = feature,
                             onClick = { onOpenFeature(feature) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(TileHeight),
+                            modifier = Modifier.weight(1f),
                         )
                     }
                     if (rowItems.size == 1) {
@@ -83,7 +84,13 @@ fun HomeScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = !checking) {
+                .heightIn(min = 44.dp)
+                .clip(MochiCapsule)
+                .clickable(
+                    enabled = !checking,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = mochiPressIndication(MochiCapsule),
+                ) {
                     checking = true
                     scope.launch {
                         try {
@@ -112,7 +119,8 @@ fun HomeScreen(
         ) {
             Text(
                 text = if (checking) "检查中…" else updater.localTag,
-                style = MochiTheme.textStyles.footnote.copy(textAlign = TextAlign.Center),
+                style = MochiTheme.textStyles.footnote,
+                textAlign = TextAlign.Center,
                 color = MochiTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -135,7 +143,8 @@ private fun FeatureTile(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .heightIn(min = TileHeight)
                 .mochiNavSource("tool-${feature.id.key}", MochiListDefaults.SectionCorner, containerColor)
                 .padding(MochiDefaults.PageHorizontalPadding),
             verticalArrangement = Arrangement.SpaceBetween,

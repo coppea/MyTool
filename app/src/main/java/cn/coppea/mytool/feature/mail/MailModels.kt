@@ -155,7 +155,7 @@ object MailValidator {
         item: MailItem,
         nowMs: Long = System.currentTimeMillis(),
     ): String = when (resolveState(item, nowMs)) {
-        MailDisplayState.OPENED -> if (item.openCount > 1) "已打开 · ${item.openCount}次" else "已打开"
+        MailDisplayState.OPENED -> if (item.openCount > 1) "已打开 ${item.openCount} 次" else "已打开"
         MailDisplayState.COOLDOWN -> "冷静期"
         MailDisplayState.WAITING -> "等待中"
     }
@@ -186,7 +186,7 @@ object MailValidator {
         if (resolveState(item, nowMs) == MailDisplayState.WAITING && item.botCount > 0) {
             parts.add("已过滤 ${item.botCount} 次扫描")
         }
-        return parts.joinToString(" · ")
+        return parts.joinToString("，")
     }
 
     fun listTimeFor(

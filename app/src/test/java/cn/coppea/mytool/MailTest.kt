@@ -47,7 +47,7 @@ class MailTest {
     fun resolveStateAndPillLabelMatchBackendContract() {
         val opened = MailItem(id = "1", opened = true, status = "opened", openCount = 3)
         assertEquals(MailDisplayState.OPENED, MailValidator.resolveState(opened))
-        assertEquals("已打开 · 3次", MailValidator.pillLabel(opened))
+        assertEquals("已打开 3 次", MailValidator.pillLabel(opened))
 
         val openedOnce = MailItem(id = "2", opened = true, openCount = 1)
         assertEquals("已打开", MailValidator.pillLabel(openedOnce))
@@ -94,7 +94,7 @@ class MailTest {
             botCount = 2,
             createdAt = created,
         )
-        assertEquals("面试材料与过往作品集链接 · 已过滤 2 次扫描", MailValidator.subtitleFor(waitingWithBots))
+        assertEquals("面试材料与过往作品集链接，已过滤 2 次扫描", MailValidator.subtitleFor(waitingWithBots))
         assertEquals(MailValidator.formatTime(created, zone), MailValidator.listTimeFor(waitingWithBots, zoneId = zone))
 
         val opened = MailItem(

@@ -17,8 +17,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import cn.coppea.mytool.core.theme.AppTone
+import cn.coppea.mytool.core.theme.appTone
+import cn.coppea.mytool.core.theme.softTint
 import cn.coppea.mytool.core.ui.ClipboardHelper
-import cn.coppea.mytool.core.ui.MochiPalette
 import cn.coppea.mytool.core.ui.MochiPill
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.serialization.json.JsonObject
@@ -107,16 +109,15 @@ fun SubConvScreen(
         }
     }
 
-    val cs = MochiTheme.colorScheme
-    val red = MochiPalette.Red.resolve(cs.isDark)
-    val amber = MochiPalette.Amber.resolve(cs.isDark)
-    val slate = MochiPalette.Slate.resolve(cs.isDark)
-    val blue = MochiPalette.Blue.resolve(cs.isDark)
-    val teal = MochiPalette.Teal.resolve(cs.isDark)
+    val red = appTone(AppTone.Red)
+    val amber = appTone(AppTone.Amber)
+    val slate = appTone(AppTone.Slate)
+    val blue = appTone(AppTone.Blue)
+    val teal = appTone(AppTone.Teal)
 
     MochiCompactTitleScaffold(
         title = "订阅转换",
-        subtitle = "纯离线 · ${Sub2ClashEngine.SUPPORTED.joinToString(" / ")}",
+        subtitle = "纯离线，支持 ${Sub2ClashEngine.SUPPORTED.joinToString(" / ")}",
         navigationIcon = { MochiBackButton(history = backTitle) },
         actions = {
             if (input.isNotEmpty() || result != null) {
@@ -235,7 +236,7 @@ fun SubConvScreen(
                         status = {
                             MochiListStatusChip(
                                 text = "失败",
-                                containerColor = red.copy(alpha = if (cs.isDark) 0.22f else 0.12f),
+                                containerColor = softTint(red),
                                 contentColor = red,
                             )
                         },
@@ -270,7 +271,7 @@ fun SubConvScreen(
                     } else {
                         ""
                     }
-                    val detail = listOf(upstreamPart, otherPart).filter { it.isNotEmpty() }.joinToString(" · ")
+                    val detail = listOf(upstreamPart, otherPart).filter { it.isNotEmpty() }.joinToString("；")
                     val itemHasUnrecognized = otherParams.isNotEmpty()
                     val chipTint = if (itemHasUnrecognized) amber else slate
                     MochiListRow(
@@ -279,7 +280,7 @@ fun SubConvScreen(
                         status = {
                             MochiListStatusChip(
                                 text = if (itemHasUnrecognized) "未识别" else "已兼容",
-                                containerColor = chipTint.copy(alpha = if (cs.isDark) 0.22f else 0.12f),
+                                containerColor = softTint(chipTint),
                                 contentColor = chipTint,
                             )
                         },
@@ -380,7 +381,7 @@ private fun buildAlertSummary(result: Sub2ClashEngine.ConversionResult): String 
     val parts = mutableListOf<String>()
     if (result.errors.isNotEmpty()) parts.add("${result.errors.size} 条失败")
     if (result.unknown.isNotEmpty()) parts.add("${result.unknown.size} 处参数提示")
-    return parts.joinToString(" · ")
+    return parts.joinToString("，")
 }
 
 private fun countNonBlankLines(raw: String): Int =

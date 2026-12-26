@@ -19,8 +19,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import cn.coppea.mytool.core.theme.AppTone
+import cn.coppea.mytool.core.theme.appTone
+import cn.coppea.mytool.core.theme.softTint
 import cn.coppea.mytool.core.ui.ClipboardHelper
-import cn.coppea.mytool.core.ui.MochiPalette
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
@@ -39,7 +41,6 @@ import ui.feice.mochi.basic.MochiToastState
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
-import ui.feice.mochi.list.MochiListDefaults
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.list.MochiListStatusChip
@@ -57,10 +58,6 @@ fun PasteShareLinkSheet(
     var errorText by remember(state.isVisible) { mutableStateOf<String?>(null) }
 
     MochiSheet(state = state) {
-        val cs = MochiTheme.colorScheme
-        val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
-        val sheetListColors = MochiListDefaults.colors(container = cardBg)
-
         MochiSheetHeader(
             title = "粘贴分享链接新增节点",
             actions = {
@@ -107,7 +104,7 @@ fun PasteShareLinkSheet(
                     },
                 )
 
-                MochiListSection(header = "可选备注", colors = sheetListColors) {
+                MochiListSection(header = "可选备注") {
                     MochiListTextFieldRow(
                         label = "# 注释",
                         value = commentText,
@@ -161,11 +158,9 @@ fun EditProxySheet(
 
     MochiSheet(state = state) {
         val cs = MochiTheme.colorScheme
-        val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
-        val sheetListColors = MochiListDefaults.colors(container = cardBg)
 
         MochiSheetHeader(
-            title = proxy?.let { "编辑节点 · ${it.type.uppercase()}" } ?: "编辑节点",
+            title = proxy?.let { "编辑 ${it.type.uppercase()} 节点" } ?: "编辑节点",
             actions = {
                 MochiBarIconButton(
                     onClick = { state.hide() },
@@ -181,7 +176,7 @@ fun EditProxySheet(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.padding(bottom = 16.dp),
             ) {
-                MochiListSection(header = "节点参数", colors = sheetListColors) {
+                MochiListSection(header = "节点参数") {
                     MochiListTextFieldRow(
                         label = "名称",
                         value = name,
@@ -279,7 +274,7 @@ fun EditProxySheet(
                     }
                 }
 
-                MochiListSection(colors = sheetListColors) {
+                MochiListSection {
                     MochiListButton(
                         text = "删除此节点",
                         destructive = true,
@@ -304,8 +299,6 @@ fun AnchorTargetPickerSheet(
 ) {
     MochiSheet(state = state) {
         val cs = MochiTheme.colorScheme
-        val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
-        val sheetListColors = MochiListDefaults.colors(container = cardBg)
 
         MochiSheetHeader(
             title = anchor?.let { "绑定 *${it.alias}" } ?: "绑定锚点",
@@ -330,17 +323,18 @@ fun AnchorTargetPickerSheet(
                     color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
-                MochiListSection(colors = sheetListColors) {
+                MochiListSection {
                     if (proxies.isEmpty()) {
                         MochiListRow(title = "暂无可选节点")
                     } else {
                         proxies.forEach { proxy ->
                             val selected = proxy.name == anchor.target
                             val tone = if (proxy.type == "vless") {
-                                MochiPalette.Purple.resolve(cs.isDark)
+                                appTone(AppTone.Purple)
                             } else {
-                                MochiPalette.Blue.resolve(cs.isDark)
+                                appTone(AppTone.Blue)
                             }
+                            val slate = appTone(AppTone.Slate)
                             MochiListRow(
                                 title = proxy.name,
                                 subtitle = "${proxy.server}:${proxy.port ?: ""}",
@@ -348,11 +342,11 @@ fun AnchorTargetPickerSheet(
                                     MochiListStatusChip(
                                         text = if (proxy.enabled) proxy.type.uppercase() else "已停用",
                                         containerColor = if (proxy.enabled) {
-                                            tone.copy(alpha = if (cs.isDark) 0.20f else 0.12f)
+                                            softTint(tone)
                                         } else {
-                                            MochiPalette.Slate.resolve(cs.isDark).copy(alpha = 0.18f)
+                                            slate.copy(alpha = 0.18f)
                                         },
-                                        contentColor = if (proxy.enabled) tone else MochiPalette.Slate.resolve(cs.isDark),
+                                        contentColor = if (proxy.enabled) tone else slate,
                                     )
                                 },
                                 trailing = if (selected) {
@@ -389,8 +383,6 @@ fun AddAnchorSheet(
 
     MochiSheet(state = state) {
         val cs = MochiTheme.colorScheme
-        val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
-        val sheetListColors = MochiListDefaults.colors(container = cardBg)
 
         MochiSheetHeader(
             title = "新增名称锚点",
@@ -408,7 +400,7 @@ fun AddAnchorSheet(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.padding(bottom = 16.dp),
             ) {
-                MochiListSection(header = "定义", colors = sheetListColors) {
+                MochiListSection(header = "定义") {
                     MochiListTextFieldRow(
                         label = "键名",
                         value = key,
@@ -472,8 +464,6 @@ fun EditGroupMembersSheet(
 ) {
     MochiSheet(state = state) {
         val cs = MochiTheme.colorScheme
-        val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
-        val sheetListColors = MochiListDefaults.colors(container = cardBg)
 
         MochiSheetHeader(
             title = group?.let { "策略组：${it.name}" } ?: "编辑策略组",
@@ -510,7 +500,7 @@ fun EditGroupMembersSheet(
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
 
-                MochiListSection(colors = sheetListColors) {
+                MochiListSection {
                     if (members.isEmpty()) {
                         MochiListRow(title = "暂无成员", subtitle = "从下方点选添加")
                     } else {
@@ -520,10 +510,10 @@ fun EditGroupMembersSheet(
                                 title = "${idx + 1}. $label",
                                 status = if (warn) {
                                     {
-                                        val amber = MochiPalette.Amber.resolve(cs.isDark)
+                                        val amber = appTone(AppTone.Amber)
                                         MochiListStatusChip(
                                             text = "异常",
-                                            containerColor = amber.copy(alpha = if (cs.isDark) 0.20f else 0.12f),
+                                            containerColor = softTint(amber),
                                             contentColor = amber,
                                         )
                                     }
@@ -576,7 +566,7 @@ fun EditGroupMembersSheet(
                                             size = 30.dp,
                                             modifier = Modifier.semantics { contentDescription = "移除" },
                                         ) {
-                                            MochiLucideIcon("x", size = 15.dp, tint = MochiPalette.Red.resolve(cs.isDark))
+                                            MochiLucideIcon("x", size = 15.dp, tint = appTone(AppTone.Red))
                                         }
                                     }
                                 },
@@ -623,8 +613,6 @@ fun GistSwitcherSheet(
 ) {
     MochiSheet(state = state) {
         val cs = MochiTheme.colorScheme
-        val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
-        val sheetListColors = MochiListDefaults.colors(container = cardBg)
 
         MochiSheetHeader(
             title = "切换文件与 Gist",
@@ -643,13 +631,13 @@ fun GistSwitcherSheet(
                 modifier = Modifier.padding(bottom = 16.dp),
             ) {
                 if (doc != null && doc.files.isNotEmpty()) {
-                    MochiListSection(header = "当前 Gist 文件", colors = sheetListColors) {
+                    MochiListSection(header = "当前 Gist 文件") {
                         doc.files.forEach { file ->
                             MochiListRow(
                                 title = file.name,
                                 subtitle = buildString {
                                     append(GistRefs.formatBytes(file.size))
-                                    if (file.truncated) append(" · 超过 1 MB 只读")
+                                    if (file.truncated) append("，超过 1 MB 只读")
                                 },
                                 trailing = if (file.name == activeFileName) {
                                     { MochiLucideIcon("check", size = 18.dp, tint = cs.primary) }
@@ -672,7 +660,7 @@ fun GistSwitcherSheet(
                     }
                 }
 
-                MochiListSection(header = "账号下的 Gist", colors = sheetListColors) {
+                MochiListSection(header = "账号下的 Gist") {
                     if (loadingList) {
                         MochiListRow(title = "正在加载列表…", loading = true)
                     } else if (gists.isEmpty()) {
