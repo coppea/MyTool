@@ -68,6 +68,21 @@ class BiliTest {
     }
 
     @Test
+    fun refsOfHandlesLargeRepeatedInputsLinearly() {
+        val spaced = "BV1TestDemo1 ".repeat(10_000)
+        assertEquals(listOf(BiliRef("BV1TestDemo1", 1)), BiliRefs.refsOf(spaced))
+
+        val compact = "BV1TestDemo1".repeat(10_000)
+        assertEquals(listOf(BiliRef("BV1TestDemo1", 1)), BiliRefs.refsOf(compact))
+
+        assertTrue(BiliRefs.looksBili(compact))
+        assertEquals(
+            listOf(BiliRef("BV1TestDemo1", 2), BiliRef("BV1TestDemo1", 3)),
+            BiliRefs.refsOf("BV1TestDemo1?p=2 BV1TestDemo1@3"),
+        )
+    }
+
+    @Test
     fun videoUrlEncodesAndFormatsTimestamps() {
         assertEquals(
             "https://www.bilibili.com/video/BV1TestDemo1/?t=135",

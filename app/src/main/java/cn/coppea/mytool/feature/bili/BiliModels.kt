@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import java.net.URLEncoder
+import java.nio.CharBuffer
 import kotlin.math.max
 import kotlin.math.min
 
@@ -120,6 +121,9 @@ object BiliRefs {
     const val FOREGROUND_SYNC_GAP_MS = 60 * 1000L
     const val MAX_TASKS = 100
     const val MAX_CACHED_RESULTS = 10
+    private const val MAX_SCAN_CHARS = 65_536
+    private const val MAX_TOKEN_TAIL_CHARS = 256
+    private const val MAX_EXTRACTED_REFS = 100
 
     private const val SHORT_HOST_PATTERN = "(?:b23\\.tv|bili2233\\.cn)"
     private val BV_RE = Regex("(BV[0-9A-Za-z]{10})")
@@ -146,9 +150,13 @@ object BiliRefs {
     fun taskKey(bv: String, p: Int = 1): String = "$bv@${max(1, p)}"
 
     fun refsOf(input: String): List<BiliRef> {
+        val scanText = if (input.length > MAX_SCAN_CHARS) input.substring(0, MAX_SCAN_CHARS) else input
         val out = ArrayList<BiliRef>()
         val seen = HashSet<String>()
-        for (match in TOKEN_SCAN_RE.findAll(input)) {
+        var delimEnd = -1
+        var chunkHasParam = false
+        for (match in TOKEN_SCAN_RE.findAll(scanText)) {
+            if (out.size >= MAX_EXTRACTED_REFS) break
             val token = match.value
             if (token.startsWith("http", ignoreCase = true)) {
                 if (seen.add(token)) {
@@ -156,9 +164,28 @@ object BiliRefs {
                 }
                 continue
             }
-            val singleToken = input.substring(match.range.first).split(TOKEN_DELIM_RE, limit = 2).first()
-            val ref = refOf(singleToken)
-            if (ref.bv.isEmpty()) continue
+            if (!token.startsWith("BV")) continue
+            val afterBv = match.range.last + 1
+            if (match.range.first >= delimEnd) {
+                delimEnd = TOKEN_DELIM_RE.find(scanText, afterBv)?.range?.first ?: scanText.length
+                chunkHasParam = false
+                for (i in afterBv until delimEnd) {
+                    val ch = scanText[i]
+                    if (ch == '?' || ch == '&' || ch == '#' || ch == '@') {
+                        chunkHasParam = true
+                        break
+                    }
+                }
+            }
+            val p = if (chunkHasParam && afterBv < delimEnd) {
+                val tailEnd = min(delimEnd, afterBv + MAX_TOKEN_TAIL_CHARS)
+                val tail = CharBuffer.wrap(scanText, afterBv, tailEnd)
+                val pm = P_QUERY_RE.find(tail) ?: if (tailEnd == delimEnd) P_AT_RE.find(tail) else null
+                pm?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 1000) ?: 1
+            } else {
+                1
+            }
+            val ref = BiliRef(bv = token, p = p)
             val key = labelOf(ref.bv, ref.p)
             if (seen.add(key)) {
                 out.add(ref)
@@ -167,7 +194,14 @@ object BiliRefs {
         return out
     }
 
-    fun looksBili(input: String): Boolean = refOf(input).bv.isNotEmpty() || SHORT_RE.containsMatchIn(input)
+    fun looksBili(input: String): Boolean {
+        val scanText: CharSequence = if (input.length > MAX_SCAN_CHARS) {
+            CharBuffer.wrap(input, 0, MAX_SCAN_CHARS)
+        } else {
+            input
+        }
+        return BV_RE.containsMatchIn(scanText) || SHORT_RE.containsMatchIn(scanText)
+    }
 
     fun extractFirstShortUrl(input: String): String? = SHORT_RE.find(input)?.value
 

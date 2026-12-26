@@ -183,6 +183,49 @@ class GistTest {
     }
 
     @Test
+    fun anchorOperationsEscapeYamlSpecialCharsAndRejectInvalidIdentifiers() {
+        val craftedName = "node-hk-a\" #"
+        val withCraftedAnchor = MihomoConfigPatcher.addAnchor(realMihomoSample, "names6", "name6", craftedName)
+        assertTrue(withCraftedAnchor.contains("names6: &name6 \"node-hk-a\\\" #\""))
+
+        val parsed = MihomoConfigPatcher.parse(withCraftedAnchor)
+        val added = parsed.anchors.first { it.alias == "name6" }
+        assertEquals(craftedName, added.target)
+
+        // Must NOT silently bind to Existing proxy `node-hk-a`
+        val issuesWithoutNode = MihomoConfigPatcher.validate(withCraftedAnchor)
+        assertTrue(issuesWithoutNode.any { it.message.contains("name6") })
+
+        // Once the matching proxy with the escaped name exists, validation accepts it
+        val withCraftedProxy = withCraftedAnchor.replace(
+            "  # 香港节点示例\n",
+            "  - {\"type\":\"ss\",\"name\":\"node-hk-a\\\" #\",\"server\":\"198.51.100.5\",\"port\":8388}\n  # 香港节点示例\n",
+        )
+        assertEquals(craftedName, MihomoConfigPatcher.parse(withCraftedProxy).proxies.first { it.server == "198.51.100.5" }.name)
+        assertFalse(MihomoConfigPatcher.validate(withCraftedProxy).any { it.message.contains("name6") })
+
+        // Rejects invalid key or alias containing whitespace, quotes, or newlines
+        assertEquals(realMihomoSample, MihomoConfigPatcher.addAnchor(realMihomoSample, "bad key", "name6", "node-hk-a"))
+        assertEquals(realMihomoSample, MihomoConfigPatcher.addAnchor(realMihomoSample, "names6", "bad\nname", "node-hk-a"))
+        assertEquals(realMihomoSample, MihomoConfigPatcher.addAnchor(realMihomoSample, "names6", "bad\"alias", "node-hk-a"))
+
+        // Backslash and newline escaping round-trip through parse
+        val trickyTarget = "a\\b\nc\"d"
+        val withTricky = MihomoConfigPatcher.addAnchor(realMihomoSample, "names7", "name7", trickyTarget)
+        assertEquals(trickyTarget, MihomoConfigPatcher.parse(withTricky).anchors.first { it.alias == "name7" }.target)
+
+        // updateAnchorTarget escapes special characters and preserves trailing comment
+        val withComment = realMihomoSample.replace(
+            "names1: &name1 \"node-hk-a\"",
+            "names1: &name1 \"node-hk-a\" # keep comment",
+        )
+        val anchor1 = MihomoConfigPatcher.parse(withComment).anchors.first { it.alias == "name1" }
+        val updated1 = MihomoConfigPatcher.updateAnchorTarget(withComment, anchor1, craftedName)
+        assertTrue(updated1.contains("names1: &name1 \"node-hk-a\\\" #\" # keep comment"))
+        assertEquals(craftedName, MihomoConfigPatcher.parse(updated1).anchors.first { it.alias == "name1" }.target)
+    }
+
+    @Test
     fun shareLinkInsertAndInPlaceReplaceWorkViaSub2ClashEngine() {
         val sampleLink =
             "ss://YWVzLTI1Ni1nY206cGFzczEyMw@203.0.113.10:8388#jp-test"

@@ -78,8 +78,9 @@ object MihomoConfigPatcher {
     private val FLOW_ITEM_RE = Regex("^(\\s*)(#\\s*)?-\\s*(\\{.*\\})\\s*(#.*)?$")
     private val INDENTED_COMMENT_RE = Regex("^\\s*#\\s*(.*)$")
     private val SCALAR_ANCHOR_RE = Regex(
-        "^(#\\s*)?([A-Za-z0-9_-]+):\\s*&([A-Za-z0-9_-]+)\\s+(\"([^\"]*)\"|'([^']*)'|([^\\s{\\[#]+))\\s*(#.*)?$",
+        "^(#\\s*)?([A-Za-z0-9_-]+):\\s*&([A-Za-z0-9_-]+)\\s+(\"((?:\\\\.|[^\"\\\\])*)\"|'((?:''|[^'])*)'|([^\\s{\\[#]+))\\s*(#.*)?$",
     )
+    private val ANCHOR_IDENT_RE = Regex("^[A-Za-z0-9_-]+$")
     private val SECTION_HEADERS: List<Pair<String, Regex>> = listOf(
         "proxies" to Regex("^proxies:\\s*(?:#.*)?$"),
         "groups" to Regex("^proxy-groups:\\s*(?:#.*)?$"),
@@ -195,8 +196,8 @@ object MihomoConfigPatcher {
                         else -> '\u0000'
                     }
                     val target = when (quoteChar) {
-                        '"' -> anchorMatch.groupValues[5]
-                        '\'' -> anchorMatch.groupValues[6]
+                        '"' -> unescapeYamlDoubleQuoted(anchorMatch.groupValues[5])
+                        '\'' -> anchorMatch.groupValues[6].replace("''", "'")
                         else -> anchorMatch.groupValues[7]
                     }
                     anchors.add(
@@ -502,10 +503,13 @@ object MihomoConfigPatcher {
     fun addAnchor(content: String, key: String, alias: String, target: String): String {
         val cleanKey = key.trim().ifEmpty { return content }
         val cleanAlias = alias.trim().removePrefix("&").ifEmpty { return content }
+        if (!ANCHOR_IDENT_RE.matches(cleanKey) || !ANCHOR_IDENT_RE.matches(cleanAlias)) {
+            return content
+        }
         val cleanTarget = target.trim().ifEmpty { return content }
         val split = splitLines(content)
         val doc = parse(content)
-        val newLine = "$cleanKey: &$cleanAlias \"$cleanTarget\""
+        val newLine = "$cleanKey: &$cleanAlias \"${escapeYamlDoubleQuoted(cleanTarget)}\""
 
         val insertAt = when {
             doc.lastAnchorLine != null -> doc.lastAnchorLine + 1
@@ -620,14 +624,53 @@ object MihomoConfigPatcher {
     }
 
     private fun replaceAnchorTargetLine(item: MihomoAnchorItem, newTarget: String): String {
-        val quote = if (item.quoteChar == '\'') '\'' else '"'
-        val escaped = if (quote == '"') newTarget.replace("\\", "\\\\").replace("\"", "\\\"") else newTarget
+        val useSingleQuote = item.quoteChar == '\'' && !newTarget.any { it == '\n' || it == '\r' || it == '\t' }
+        val formattedTarget = if (useSingleQuote) {
+            "'${newTarget.replace("'", "''")}'"
+        } else {
+            "\"${escapeYamlDoubleQuoted(newTarget)}\""
+        }
         val prefix = if (item.enabled) "" else "#"
-        val commentSuffix = item.rawLine.substringAfter(
-            "${item.key}: &${item.alias} ${if (item.quoteChar != '\u0000') "${item.quoteChar}${item.target}${item.quoteChar}" else item.target}",
-            missingDelimiterValue = "",
-        )
-        return "$prefix${item.key}: &${item.alias} $quote$escaped$quote$commentSuffix"
+        val commentSuffix = SCALAR_ANCHOR_RE.matchEntire(item.rawLine)
+            ?.groups
+            ?.get(4)
+            ?.let { item.rawLine.substring(it.range.last + 1) }
+            .orEmpty()
+        return "$prefix${item.key}: &${item.alias} $formattedTarget$commentSuffix"
+    }
+
+    private fun escapeYamlDoubleQuoted(value: String): String = buildString(value.length + 8) {
+        for (ch in value) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(ch)
+            }
+        }
+    }
+
+    private fun unescapeYamlDoubleQuoted(raw: String): String = buildString(raw.length) {
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            if (ch == '\\' && i + 1 < raw.length) {
+                when (val next = raw[i + 1]) {
+                    '\\' -> append('\\')
+                    '"' -> append('"')
+                    'n' -> append('\n')
+                    'r' -> append('\r')
+                    't' -> append('\t')
+                    else -> append(next)
+                }
+                i += 2
+            } else {
+                append(ch)
+                i += 1
+            }
+        }
     }
 
     private fun replaceFlowField(
@@ -804,9 +847,12 @@ object MihomoConfigPatcher {
             while (valEnd > valStart && flowObj[valEnd - 1].isWhitespace()) valEnd--
             val rawValue = flowObj.substring(valStart, valEnd)
             val unquoted = if (quoteChar != '\u0000' && rawValue.length >= 2) {
-                rawValue.substring(1, rawValue.length - 1)
-                    .replace("\\\"", "\"")
-                    .replace("\\\\", "\\")
+                val inner = rawValue.substring(1, rawValue.length - 1)
+                if (quoteChar == '"') {
+                    unescapeYamlDoubleQuoted(inner)
+                } else {
+                    inner.replace("''", "'")
+                }
             } else {
                 rawValue
             }

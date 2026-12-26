@@ -25,10 +25,14 @@ on:
 permissions:
   contents: read
 
+env:
+  MIHOMO_VERSION: v1.19.36
+  MIHOMO_ASSET: mihomo-linux-amd64-compatible-v1.19.36.gz
+  MIHOMO_SHA256: fd5dffb1d8b3a9428fc63b42dc31c7620165cb46a76e0fe313eb1d41ef4d0f69
+
 jobs:
-  pr-test:
-    name: PR Release 单测
-    if: github.event_name == 'pull_request'
+  test:
+    name: Release 单测
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -46,33 +50,33 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
         with:
           gradle-version: '9.3.0'
-          cache-read-only: true
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
-      - name: 下载最新版 mihomo 用于内核校验
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: 下载并校验固定版本 mihomo 用于内核校验
         run: |
           set -euo pipefail
-          META=$(gh api repos/MetaCubeX/mihomo/releases/latest)
-          TAG=$(printf '%s' "$META" | jq -r '.tag_name')
-          URL=$(printf '%s' "$META" | jq -r '.assets[] | select(.name | test("^mihomo-linux-amd64-compatible-v.*\\.gz$")) | .browser_download_url' | head -n 1)
-          if [ -z "$URL" ]; then
-            URL=$(printf '%s' "$META" | jq -r '.assets[] | select(.name | test("^mihomo-linux-amd64-v.*\\.gz$")) | .browser_download_url' | head -n 1)
-          fi
-          if [ -z "$URL" ]; then
-            echo "::error::未在 MetaCubeX/mihomo 最新 Release ($TAG) 中找到 linux-amd64 资产"
-            exit 1
-          fi
-          curl -fsSL "$URL" | gunzip > /tmp/mihomo
+          URL="https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_VERSION}/${MIHOMO_ASSET}"
+          curl -fsSL "$URL" -o /tmp/mihomo.gz
+          printf '%s  %s\n' "$MIHOMO_SHA256" /tmp/mihomo.gz | sha256sum -c -
+          gunzip -c /tmp/mihomo.gz > /tmp/mihomo
+          rm -f /tmp/mihomo.gz
           chmod +x /tmp/mihomo
           /tmp/mihomo -v
           echo "MIHOMO_BIN=/tmp/mihomo" >> "$GITHUB_ENV"
 
-      - name: 运行 Release 单测与 Lint
-        run: gradle testReleaseUnitTest lintRelease
+      - name: 运行 Release 单测
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            gradle testReleaseUnitTest lintRelease
+          else
+            gradle --no-configuration-cache testReleaseUnitTest
+          fi
 
   build:
-    name: 单测、打包与发布签名 APK
+    name: 打包与发布签名 APK
+    needs: test
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -124,28 +128,7 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: echo "$KEYSTORE_BASE64" | base64 -d > app/keystore.jks
 
-      - name: 下载最新版 mihomo 用于内核校验
-        if: steps.guard.outputs.has == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          META=$(gh api repos/MetaCubeX/mihomo/releases/latest)
-          TAG=$(printf '%s' "$META" | jq -r '.tag_name')
-          URL=$(printf '%s' "$META" | jq -r '.assets[] | select(.name | test("^mihomo-linux-amd64-compatible-v.*\\.gz$")) | .browser_download_url' | head -n 1)
-          if [ -z "$URL" ]; then
-            URL=$(printf '%s' "$META" | jq -r '.assets[] | select(.name | test("^mihomo-linux-amd64-v.*\\.gz$")) | .browser_download_url' | head -n 1)
-          fi
-          if [ -z "$URL" ]; then
-            echo "::error::未在 MetaCubeX/mihomo 最新 Release ($TAG) 中找到 linux-amd64 资产"
-            exit 1
-          fi
-          curl -fsSL "$URL" | gunzip > /tmp/mihomo
-          chmod +x /tmp/mihomo
-          /tmp/mihomo -v
-          echo "MIHOMO_BIN=/tmp/mihomo" >> "$GITHUB_ENV"
-
-      - name: 执行 Release 单测与签名打包
+      - name: 执行签名打包
         if: steps.guard.outputs.has == 'true'
         env:
           MYTOOL_VERSION_CODE: ${{ github.run_number }}
@@ -161,7 +144,7 @@ jobs:
           else
             MINIFY_FLAG="true"
           fi
-          gradle --no-configuration-cache testReleaseUnitTest assembleRelease -PreleaseMinify="$MINIFY_FLAG"
+          gradle --no-configuration-cache assembleRelease -PreleaseMinify="$MINIFY_FLAG"
 
       - name: 清理临时 Keystore
         if: always()
