@@ -237,14 +237,6 @@ fun BiliDetailScreen(
 
             result != null -> {
                 // Conditional notices (only shown when triggered)
-                if (result.subtitleStatus == "expired") {
-                    item(key = "notice-expired") {
-                        InlineBanner(
-                            text = "B 站登录态已过期，本次改用语音识别，请更新后端 SESSDATA。",
-                            tint = red,
-                        )
-                    }
-                }
                 if (result.truncated) {
                     item(key = "notice-truncated") {
                         val toText = if (result.coveredSec > 0) "（约到 ${BiliRefs.formatDuration(result.coveredSec)}）" else ""

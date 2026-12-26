@@ -125,7 +125,6 @@ data class BiliUiState(
     val checking: Boolean = false,
     val sessdataConfigured: Boolean? = null,
     val sessdataExpired: Boolean = false,
-    val checkingLogin: Boolean = false,
     val lastSyncAt: Long = 0L,
     val detailKey: String? = null,
     val detailLoading: Boolean = false,
@@ -215,7 +214,6 @@ class BiliStore(
                     submitError = null,
                     sessdataConfigured = null,
                     sessdataExpired = false,
-                    checkingLogin = false,
                 )
             }
             Result.success(next)
@@ -234,7 +232,6 @@ class BiliStore(
                 skipAiSubtitle = false,
                 sessdataConfigured = null,
                 sessdataExpired = false,
-                checkingLogin = false,
             )
         }
         Result.success(Unit)
@@ -485,38 +482,6 @@ class BiliStore(
             Result.success(feedback)
         } finally {
             _state.update { it.copy(checking = false) }
-        }
-    }
-
-    suspend fun checkBackendLogin(): Result<BiliLoginCheck> {
-        val current = _state.value
-        if (!current.config.isReady) {
-            return Result.failure(IllegalStateException("请先配置总结服务地址和 API Token"))
-        }
-        if (current.checkingLogin) {
-            return Result.failure(IllegalStateException("正在检测登录态"))
-        }
-        _state.update { it.copy(checkingLogin = true) }
-        return try {
-            val res = api.checkBackendLogin(current.config).getOrElse { err ->
-                return Result.failure(err)
-            }
-            _state.update { st ->
-                val nextExpired = when {
-                    res.ok || !res.configured -> false
-                    res.configured && !res.ok && res.expired -> true
-                    else -> st.sessdataExpired
-                }
-                val canSub = res.configured && !nextExpired
-                st.copy(
-                    sessdataConfigured = res.configured,
-                    sessdataExpired = nextExpired,
-                    skipAiSubtitle = if (canSub) st.skipAiSubtitle else false,
-                )
-            }
-            Result.success(res)
-        } finally {
-            _state.update { it.copy(checkingLogin = false) }
         }
     }
 

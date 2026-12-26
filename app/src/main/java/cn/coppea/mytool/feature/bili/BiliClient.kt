@@ -41,7 +41,6 @@ interface BiliApi {
         onStage: (String) -> Unit,
     ): Result<BiliSummaryResult>
     suspend fun fetchStatus(config: BiliConfig, tasks: List<BiliTask>): Result<BiliStatusResponse>
-    suspend fun checkBackendLogin(config: BiliConfig): Result<BiliLoginCheck>
 }
 
 class BiliClient(
@@ -340,42 +339,6 @@ class BiliClient(
         Result.failure(e)
     }
 
-    override suspend fun checkBackendLogin(config: BiliConfig): Result<BiliLoginCheck> = try {
-        val endpoint = summarizeEndpoint(config)
-        val payload = buildJsonObject {
-            put("check", "login")
-            put("token", config.apiToken)
-        }
-        executeCancellable(httpClient.newCall(buildPostRequest(endpoint, payload))) { response ->
-            val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                return@executeCancellable Result.failure(IllegalStateException(parseHttpError(response.code, text)))
-            }
-            BiliRefs.tupleError(text)?.let {
-                return@executeCancellable Result.failure(IllegalStateException(it))
-            }
-            val obj = json.parseToJsonElement(text).jsonObject
-            obj.stringOrNull("error")?.takeIf { it.isNotBlank() }?.let {
-                return@executeCancellable Result.failure(IllegalStateException(it))
-            }
-            Result.success(
-                BiliLoginCheck(
-                    ok = obj.boolOrNull("ok") == true,
-                    configured = obj.boolOrNull("configured") ?: true,
-                    expired = obj.boolOrNull("expired") == true,
-                    name = obj.stringOrNull("name").orEmpty(),
-                    reason = obj.stringOrNull("reason").orEmpty(),
-                ),
-            )
-        }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: IOException) {
-        Result.failure(IllegalStateException(friendlyNetworkError(e)))
-    } catch (e: Exception) {
-        Result.failure(e)
-    }
-
     private fun flushEventLines(
         dataLines: List<String>,
         out: MutableList<JsonObject>,
@@ -461,9 +424,8 @@ class BiliClient(
                 }
                 .mapNotNull { it.stringOrNull("name") }
 
-            val sessdataExpired = usage.boolOrNull("sessdata_expired") == true
             val subtitleStatus = when {
-                sessdataExpired || "登录态失效" in stages -> "expired"
+                "登录态失效" in stages -> "expired"
                 "命中字幕" in stages -> "hit"
                 "字幕不可用" in stages -> "miss"
                 else -> ""
@@ -515,7 +477,6 @@ class BiliClient(
             val imaObj = obj["ima"] as? JsonObject
             val srcRaw = obj.stringOrNull("source").orEmpty()
             val chars = obj.intOrNull("chars") ?: 0
-            val sessdataExpired = obj.boolOrNull("sessdata_expired") == true
             return BiliSummaryResult(
                 bv = obj.stringOrNull("bv").orEmpty().ifBlank { fallbackBv },
                 p = obj.intOrNull("p") ?: fallbackP.coerceAtLeast(1),
@@ -525,7 +486,6 @@ class BiliClient(
                 chars = chars,
                 summaryChars = obj.intOrNull("summary_chars") ?: summary.length,
                 cached = obj.boolOrNull("cached") != false,
-                subtitleStatus = if (sessdataExpired) "expired" else "",
                 source = if (srcRaw == "subtitle" || srcRaw == "asr") srcRaw else "",
                 subtitleAi = obj.boolOrNull("subtitle_ai"),
                 parts = obj.intOrNull("parts") ?: 1,
