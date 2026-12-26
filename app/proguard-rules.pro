@@ -30,12 +30,6 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
-# Sora Editor (EventManager looks up Event subclasses by Class; ColorScheme subclasses)
--keep class io.github.rosemoe.sora.event.** { *; }
--keep class * extends io.github.rosemoe.sora.event.Event { *; }
--keep class * extends io.github.rosemoe.sora.widget.schemes.EditorColorScheme { *; }
--dontwarn io.github.rosemoe.sora.**
-
 # Coil & Mochi Compose
 -dontwarn coil.**
 -dontwarn ui.feice.mochi.**

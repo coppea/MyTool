@@ -147,8 +147,6 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.okhttp.sse)
     implementation(libs.coil.compose)
-    implementation(platform(libs.sora.editor.bom))
-    implementation(libs.sora.editor)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

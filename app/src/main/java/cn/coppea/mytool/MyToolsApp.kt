@@ -3,11 +3,14 @@ package cn.coppea.mytool
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import cn.coppea.mytool.core.navigation.AppRoute
 import cn.coppea.mytool.core.registry.FeatureId
 import cn.coppea.mytool.core.registry.FeatureRegistry
 import cn.coppea.mytool.core.theme.MyToolsTheme
+import cn.coppea.mytool.core.ui.BaseTokenSettingsScreen
 import cn.coppea.mytool.feature.bili.BiliDetailScreen
 import cn.coppea.mytool.feature.bili.BiliRefs
 import cn.coppea.mytool.feature.bili.BiliScreen
@@ -18,13 +21,10 @@ import cn.coppea.mytool.feature.gist.GistScreen
 import cn.coppea.mytool.feature.gist.GistSettingsScreen
 import cn.coppea.mytool.feature.home.HomeScreen
 import cn.coppea.mytool.feature.mail.MailScreen
-import cn.coppea.mytool.feature.mail.MailSettingsScreen
 import cn.coppea.mytool.feature.subconv.SubConvScreen
 import cn.coppea.mytool.feature.subs.SubsEditorScreen
 import cn.coppea.mytool.feature.subs.SubsScreen
-import cn.coppea.mytool.feature.subs.SubsSettingsScreen
 import cn.coppea.mytool.feature.surl.SurlScreen
-import cn.coppea.mytool.feature.surl.SurlSettingsScreen
 import ui.feice.mochi.basic.MochiToastHost
 import ui.feice.mochi.basic.rememberMochiToastState
 import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
@@ -195,12 +195,24 @@ fun MyToolsApp(container: AppContainer) {
                             backTitle = backTitle,
                             onSaved = { nav.pop() },
                         )
-                        FeatureId.SUBS -> SubsSettingsScreen(
-                            store = container.subsStore,
-                            toast = toast,
-                            backTitle = backTitle,
-                            onSaved = { nav.pop() },
-                        )
+                        FeatureId.SUBS -> {
+                            val state by container.subsStore.state.collectAsState()
+                            BaseTokenSettingsScreen(
+                                title = "订阅管理设置",
+                                saveNavId = "subs.settings.save",
+                                savedBase = state.config.base,
+                                savedToken = state.config.apiToken,
+                                sectionFooter = "仅填域名即可（不要带路径），公网只支持 https://。Token 仅加密保存在本机 Android Keystore 中。",
+                                saveSuccessMessage = "已保存订阅配置",
+                                clearDialogTitle = "清空订阅配置？",
+                                clearSuccessMessage = "已清空订阅配置",
+                                toast = toast,
+                                backTitle = backTitle,
+                                onSave = { b, t -> container.subsStore.saveConfig(b, t) },
+                                onClear = { container.subsStore.clearConfig() },
+                                onSaved = { nav.pop() },
+                            )
+                        }
                         FeatureId.GHPIC -> GhpicSettingsScreen(
                             store = container.ghpicStore,
                             toast = toast,
@@ -213,18 +225,59 @@ fun MyToolsApp(container: AppContainer) {
                             backTitle = backTitle,
                             onSaved = { nav.pop() },
                         )
-                        FeatureId.MAIL -> MailSettingsScreen(
-                            store = container.mailStore,
-                            toast = toast,
-                            backTitle = backTitle,
-                            onSaved = { nav.pop() },
-                        )
-                        FeatureId.SURL -> SurlSettingsScreen(
-                            store = container.surlStore,
-                            toast = toast,
-                            backTitle = backTitle,
-                            onSaved = { nav.pop() },
-                        )
+                        FeatureId.MAIL -> {
+                            val state by container.mailStore.state.collectAsState()
+                            BaseTokenSettingsScreen(
+                                title = "邮件追踪设置",
+                                saveNavId = "mail.save",
+                                savedBase = state.config.base,
+                                savedToken = state.config.apiToken,
+                                sectionFooter = "公网地址仅支持 https://，本机或内网可使用 http://。Token 仅加密保存在本机 Keystore 中。",
+                                tokenPlaceholder = "API Token",
+                                saveSuccessMessage = "已保存邮件追踪配置",
+                                clearDialogTitle = "清空邮件追踪配置？",
+                                clearSuccessMessage = "已清空邮件追踪配置",
+                                toast = toast,
+                                backTitle = backTitle,
+                                onSave = { b, t -> container.mailStore.saveConfig(b, t) },
+                                onClear = { container.mailStore.clearConfig() },
+                                onSaved = { nav.pop() },
+                                extraContent = {
+                                    MochiListSection(header = "使用说明") {
+                                        MochiListRow(
+                                            title = "免打扰",
+                                            subtitle = "默认自动屏蔽创建 IP 与后端 OFFICE_IP，无需手动忽略",
+                                        )
+                                        MochiListRow(
+                                            title = "防误报",
+                                            subtitle = "网关与隐私预取仅计入扫描次数；同公司收件人请开启 60 秒冷静期",
+                                        )
+                                        MochiListRow(
+                                            title = "插入像素",
+                                            subtitle = "QQ 选「网络照片」，163 选「网址 URL」，其他客户端用源代码粘贴 HTML",
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                        FeatureId.SURL -> {
+                            val state by container.surlStore.state.collectAsState()
+                            BaseTokenSettingsScreen(
+                                title = "短链设置",
+                                saveNavId = "surl.save",
+                                savedBase = state.config.base,
+                                savedToken = state.config.apiToken,
+                                sectionFooter = "公网地址仅支持 https://，本机或内网可使用 http://。Token 仅加密保存在本机 Android Keystore 中。",
+                                saveSuccessMessage = "已保存短链配置",
+                                clearDialogTitle = "清空短链配置？",
+                                clearSuccessMessage = "已清空短链配置",
+                                toast = toast,
+                                backTitle = backTitle,
+                                onSave = { b, t -> container.surlStore.saveConfig(b, t) },
+                                onClear = { container.surlStore.clearConfig() },
+                                onSaved = { nav.pop() },
+                            )
+                        }
                         FeatureId.SUBCONV -> UnavailableRouteScreen(backTitle = backTitle)
                     }
                 }

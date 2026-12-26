@@ -1,35 +1,50 @@
 package cn.coppea.mytool.feature.gist
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import cn.coppea.mytool.core.ui.ClipboardHelper
 import cn.coppea.mytool.core.ui.MochiPalette
-import io.github.rosemoe.sora.widget.CodeEditor
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiBarButton
@@ -93,10 +108,7 @@ fun GistScreen(
 
     var preflightIssues by remember { mutableStateOf<List<MihomoPreflightIssue>?>(null) }
     var wordWrap by remember { mutableStateOf(false) }
-    var jumpRequest by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var jumpToken by remember { mutableIntStateOf(0) }
     var activeJumpKey by remember { mutableStateOf("proxies") }
-    var editorRef by remember { mutableStateOf<CodeEditor?>(null) }
 
     LaunchedEffect(state.config.normalizedToken, state.config.normalizedGistId) {
         if (state.config.isReady) {
@@ -107,7 +119,6 @@ fun GistScreen(
     val cs = MochiTheme.colorScheme
     val ts = MochiTheme.textStyles
     val isDark = cs.isDark
-    val primaryArgb = cs.primary.toArgb()
 
     val mihomoDoc = remember(state.draftContent, state.isMihomoFile) {
         if (state.isMihomoFile) MihomoConfigPatcher.parse(state.draftContent) else null
@@ -307,8 +318,22 @@ fun GistScreen(
                 }
             }
 
-            // 3. Document open — SOURCE mode (Sora Editor in non-scrolling Column)
+            // 3. Document open — SOURCE mode (native monospace multiline editor)
             state.mode == GistEditorMode.SOURCE || !state.isMihomoFile -> {
+                val docKey = state.doc?.id to state.activeFileName
+                var fieldValue by remember(docKey) { mutableStateOf(TextFieldValue(state.draftContent)) }
+                val undoStack = remember(docKey) { mutableStateListOf<String>() }
+                var lastEditMs by remember(docKey) { mutableLongStateOf(0L) }
+                val vScroll = rememberScrollState()
+                val hScroll = rememberScrollState()
+                val density = LocalDensity.current
+
+                LaunchedEffect(state.draftContent) {
+                    if (fieldValue.text != state.draftContent) {
+                        fieldValue = TextFieldValue(state.draftContent)
+                    }
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -380,8 +405,14 @@ fun GistScreen(
                                             selected = activeJumpKey == jump.key,
                                             onClick = {
                                                 activeJumpKey = jump.key
-                                                jumpToken += 1
-                                                jumpRequest = jump.lineIndex to jumpToken
+                                                val offset = lineStartOffset(fieldValue.text, jump.lineIndex)
+                                                fieldValue = fieldValue.copy(selection = TextRange(offset))
+                                                val targetY = with(density) {
+                                                    (19.sp.toPx() * jump.lineIndex).roundToInt()
+                                                }
+                                                scope.launch {
+                                                    vScroll.animateScrollTo(targetY.coerceIn(0, vScroll.maxValue))
+                                                }
                                             },
                                         )
                                     }
@@ -390,20 +421,56 @@ fun GistScreen(
                         }
                     }
 
-                    SoraCodeEditor(
-                        text = state.draftContent,
-                        fileName = state.activeFileName,
-                        isDark = isDark,
-                        primaryArgb = primaryArgb,
-                        readOnly = state.isReadOnly,
-                        wordWrap = wordWrap,
-                        jumpRequest = jumpRequest,
-                        onTextChange = { store.updateDraft(it) },
-                        onEditorReady = { editorRef = it },
+                    BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
-                    )
+                            .fillMaxWidth()
+                            .background(if (isDark) cs.background else cs.surfaceContainerLowest),
+                    ) {
+                        BasicTextField(
+                            value = fieldValue,
+                            onValueChange = { next ->
+                                val prevText = fieldValue.text
+                                fieldValue = next
+                                if (next.text != prevText) {
+                                    val now = System.currentTimeMillis()
+                                    val coalesce = undoStack.isNotEmpty() &&
+                                        now - lastEditMs < 600L &&
+                                        abs(next.text.length - prevText.length) <= 1
+                                    if (!coalesce) {
+                                        if (undoStack.size >= 80) {
+                                            undoStack.removeAt(0)
+                                        }
+                                        undoStack.add(prevText)
+                                    }
+                                    lastEditMs = now
+                                    store.updateDraft(next.text)
+                                }
+                            },
+                            readOnly = state.isReadOnly,
+                            textStyle = TextStyle(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                color = cs.onSurface,
+                            ),
+                            cursorBrush = SolidColor(cs.primary),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(vScroll)
+                                .then(
+                                    if (wordWrap) {
+                                        Modifier.fillMaxWidth()
+                                    } else {
+                                        Modifier
+                                            .horizontalScroll(hScroll)
+                                            .widthIn(min = maxWidth)
+                                    },
+                                )
+                                .heightIn(min = maxHeight)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
 
                     // Compact status & quick actions bar
                     Row(
@@ -438,22 +505,20 @@ fun GistScreen(
 
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             MochiIconButton(
-                                onClick = { editorRef?.undo() },
-                                enabled = !state.isReadOnly,
+                                onClick = {
+                                    if (undoStack.isNotEmpty()) {
+                                        val prev = undoStack.removeAt(undoStack.lastIndex)
+                                        lastEditMs = 0L
+                                        fieldValue = TextFieldValue(prev, selection = TextRange(prev.length))
+                                        store.updateDraft(prev)
+                                    }
+                                },
+                                enabled = !state.isReadOnly && undoStack.isNotEmpty(),
                                 style = MochiButtonStyle.Tonal,
                                 size = 30.dp,
                                 modifier = Modifier.semantics { contentDescription = "撤销" },
                             ) {
                                 MochiLucideIcon("undo-2", size = 16.dp)
-                            }
-                            MochiIconButton(
-                                onClick = { editorRef?.redo() },
-                                enabled = !state.isReadOnly,
-                                style = MochiButtonStyle.Tonal,
-                                size = 30.dp,
-                                modifier = Modifier.semantics { contentDescription = "重做" },
-                            ) {
-                                MochiLucideIcon("redo-2", size = 16.dp)
                             }
                             MochiChip(
                                 label = "换行",
@@ -943,4 +1008,18 @@ fun GistScreen(
             },
         ),
     )
+}
+
+private fun lineStartOffset(text: String, targetLine: Int): Int {
+    if (targetLine <= 0) return 0
+    var line = 0
+    var idx = 0
+    while (idx < text.length) {
+        if (text[idx] == '\n') {
+            line++
+            if (line == targetLine) return idx + 1
+        }
+        idx++
+    }
+    return text.length
 }

@@ -34,5 +34,5 @@
 - [x] **阶段 1**：短链（`EO-ShortURL` API、左滑删除、搜索、粘贴即生成、Keystore 配置隔离）+ 订阅转换（纯离线 `vless` / `ss` → mihomo 单行 JSON YAML、`MochiLogView` 输出与参数漂移诊断）
 - [x] **阶段 2**：订阅管理（`EO-Subscriptions` schema 6、`rev` 乐观锁、净额概览卡、分类筛选、`MochiDateField` 日历选择、`MochiColorWell` 配色、`MochiStepper` 周期步进、只读详情 `MochiSheet`、系统日历写入）
 - [x] **阶段 3**：图传（PhotoPicker、原尺寸 WebP 压缩、仓库同步、`MochiLightbox` 灯箱）+ 邮件追踪（`EO-MailTracker` V2、追踪看板、详情抽屉与像素代码生成）
-- [x] **阶段 4**：B 站总结（`ACTION_SEND` 分享直达 + SSE 流式阶段 + 原生 Markdown 阅读器）+ Gist（`api.github.com` 直连 + Mihomo 行级无损可视化/Sora Editor `0.24.6` 双模编辑）+ 应用内更新（点击版本号直查 + `DownloadManager` 零权限下载）
+- [x] **阶段 4**：B 站总结（`ACTION_SEND` 分享直达 + SSE 流式阶段 + 原生 Markdown 阅读器）+ Gist（`api.github.com` 直连 + Mihomo 行级无损可视化/原生等宽源码双模编辑）+ 应用内更新（点击版本号直查 + `DownloadManager` 零权限下载）
 - [x] **收尾**：全量 Mochi 0.7.0 `MochiBarGroup` 顶栏统一、编译警告清零、移除占位死代码、默认开启 R8 混淆与资源压缩
