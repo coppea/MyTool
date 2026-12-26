@@ -106,14 +106,12 @@ class SurlStore(
         }
     }
 
-    suspend fun loadMore(): Result<Unit> {
+    suspend fun loadMore() {
         val current = _state.value
         val cursor = current.nextCursor
-        if (!current.config.isReady || cursor.isNullOrBlank() || current.loadingMore || current.loading) {
-            return Result.success(Unit)
-        }
+        if (!current.config.isReady || cursor.isNullOrBlank() || current.loadingMore || current.loading) return
         _state.update { it.copy(loadingMore = true) }
-        return try {
+        try {
             val page = api.listShort(current.config, limit = PAGE_SIZE, cursor = cursor)
             _state.update { st ->
                 val seen = st.items.mapTo(HashSet()) { it.slug }
@@ -124,10 +122,8 @@ class SurlStore(
                     loadingMore = false,
                 )
             }
-            Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             _state.update { it.copy(loadingMore = false) }
-            Result.failure(e)
         }
     }
 

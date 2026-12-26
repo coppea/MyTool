@@ -1,10 +1,5 @@
 package cn.coppea.mytool.feature.surl
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.net.Uri
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,38 +7,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cn.coppea.mytool.core.ui.ClipboardHelper
 import cn.coppea.mytool.core.ui.MochiPalette
 import cn.coppea.mytool.core.ui.MochiPill
-import coil.ImageLoader
-import coil.compose.AsyncImage
 import kotlinx.collections.immutable.persistentListOf
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiActivityIndicator
 import ui.feice.mochi.basic.MochiBarGroup
@@ -68,25 +51,19 @@ import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.mochiSheetBackdrop
 import ui.feice.mochi.basic.rememberMochiSheetState
 import ui.feice.mochi.icons.MochiLucideIcon
-import ui.feice.mochi.icons.rememberMochiLucideIcon
 import ui.feice.mochi.list.MochiListButton
 import ui.feice.mochi.list.MochiListDefaults
-import ui.feice.mochi.list.MochiListLeadingStyle
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.list.MochiSwipeAction
 import ui.feice.mochi.list.MochiSwipeRow
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiCompactTitleScaffold
-import ui.feice.mochi.shape.MochiCapsule
-import ui.feice.mochi.shape.MochiRoundedRectangle
-import ui.feice.mochi.shape.mochiBorder
 import ui.feice.mochi.theme.MochiTheme
 
 @Composable
 fun SurlScreen(
     store: SurlStore,
-    imageLoader: ImageLoader,
     clipboardHelper: ClipboardHelper,
     toast: MochiToastState,
     backTitle: (String) -> String,
@@ -94,10 +71,8 @@ fun SurlScreen(
 ) {
     val state by store.state.collectAsState()
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val createSheet = rememberMochiSheetState()
     val editSheet = rememberMochiSheetState()
-    val detailSheet = rememberMochiSheetState()
 
     var urlInput by rememberSaveable { mutableStateOf("") }
     var slugInput by rememberSaveable { mutableStateOf("") }
@@ -107,36 +82,12 @@ fun SurlScreen(
     var editUrlInput by rememberSaveable { mutableStateOf("") }
     var editNoteInput by rememberSaveable { mutableStateOf("") }
     var editFormError by remember { mutableStateOf<String?>(null) }
-    var detailSlug by rememberSaveable { mutableStateOf<String?>(null) }
-    var copiedSlug by remember { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<SurlLink?>(null) }
-
-    val detailLink = remember(state.items, detailSlug) {
-        detailSlug?.let { slug -> state.items.firstOrNull { it.slug == slug } }
-    }
 
     LaunchedEffect(state.config.normalizedBase, state.config.apiToken) {
         if (state.config.isReady) {
             store.loadInitialIfNeeded()
-        }
-    }
-
-    LaunchedEffect(copiedSlug) {
-        if (copiedSlug != null) {
-            delay(1600L)
-            copiedSlug = null
-        }
-    }
-
-    val copyShortUrl: (SurlLink, Boolean) -> Unit = { link, showRowCheck ->
-        val shortUrl = state.config.shortUrlOf(link.slug)
-        if (shortUrl.isNotBlank()) {
-            clipboardHelper.copy("short_url", shortUrl)
-            if (showRowCheck) {
-                copiedSlug = link.slug
-            }
-            toast.show("已复制短链", subtitle = shortUrl)
         }
     }
 
@@ -157,8 +108,7 @@ fun SurlScreen(
         modifier = Modifier
             .fillMaxSize()
             .mochiSheetBackdrop(createSheet)
-            .mochiSheetBackdrop(editSheet)
-            .mochiSheetBackdrop(detailSheet),
+            .mochiSheetBackdrop(editSheet),
     ) {
         MochiCompactTitleScaffold(
             title = "短链",
@@ -202,7 +152,7 @@ fun SurlScreen(
                     MochiSearchBar(
                         query = query,
                         onQueryChange = { query = it },
-                        placeholder = "搜索备注、网址或短码",
+                        placeholder = "搜索短码、链接或备注",
                     )
                 }
             } else {
@@ -214,12 +164,11 @@ fun SurlScreen(
                 null
             },
         ) {
-            val cs = MochiTheme.colorScheme
             if (!state.config.isReady) {
                 MochiEmptyState(
                     title = state.configError ?: "尚未配置短链服务",
                     message = "在设置中填写服务地址与 API Token 后即可生成和管理短链。",
-                    icon = { MochiLucideIcon("link", size = 34.dp, tint = cs.primary) },
+                    icon = { MochiLucideIcon("link", size = 34.dp, tint = MochiTheme.colorScheme.primary) },
                     action = {
                         MochiButton(onClick = onOpenSettings) {
                             Text("前往设置")
@@ -230,24 +179,9 @@ fun SurlScreen(
                 return@MochiCompactTitleScaffold
             }
 
-            if (state.loaded && state.listError != null && state.items.isNotEmpty()) {
-                Text(
-                    text = "刷新失败（${state.listError}），以下为上次读取的结果。",
-                    style = MochiTheme.textStyles.footnote,
-                    color = MochiPalette.Amber.resolve(cs.isDark),
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                )
-            }
-
             MochiListSection(
                 header = if (state.items.isNotEmpty()) "历史记录（${filteredItems.size}）" else "历史记录",
-                footer = when {
-                    filteredItems.isNotEmpty() && state.nextCursor != null && query.isNotBlank() ->
-                        "当前仅搜索已加载的 ${state.items.size} 条记录"
-                    filteredItems.isNotEmpty() ->
-                        "点击条目查看短链与详情，点右侧按钮直接复制短链。"
-                    else -> null
-                },
+                footer = if (filteredItems.isNotEmpty()) "点击条目复制短链，左滑可编辑或删除。" else null,
             ) {
                 when {
                     state.loading && state.items.isEmpty() -> {
@@ -274,9 +208,11 @@ fun SurlScreen(
                     }
 
                     else -> {
+                        val cs = MochiTheme.colorScheme
                         val blue = MochiPalette.Blue.resolve(cs.isDark)
                         val red = MochiPalette.Red.resolve(cs.isDark)
                         filteredItems.forEach { link ->
+                            val shortUrl = state.config.shortUrlOf(link.slug)
                             val editAction = MochiSwipeAction(
                                 label = "编辑",
                                 color = blue,
@@ -298,24 +234,19 @@ fun SurlScreen(
                             MochiSwipeRow(actions = listOf(editAction, deleteAction)) {
                                 MochiListRow(
                                     title = SurlVisuals.displayTitle(link),
-                                    subtitle = SurlVisuals.displaySubtitle(link).ifBlank { null },
-                                    leadingStyle = MochiListLeadingStyle.Tile,
-                                    leadingSize = 34.dp,
-                                    leading = {
-                                        SurlFaviconBadge(
-                                            url = link.url,
-                                            imageLoader = imageLoader,
-                                        )
-                                    },
+                                    subtitle = SurlVisuals.compactUrl(link.url),
                                     trailing = {
-                                        SurlCopyIconButton(
-                                            copied = copiedSlug == link.slug,
-                                            onClick = { copyShortUrl(link, true) },
+                                        MochiPill(
+                                            text = "/${link.slug}",
+                                            tint = cs.primary,
+                                            maxWidth = 128.dp,
                                         )
                                     },
                                     onClick = {
-                                        detailSlug = link.slug
-                                        detailSheet.show()
+                                        if (shortUrl.isNotBlank()) {
+                                            clipboardHelper.copy("short_url", shortUrl)
+                                            toast.show("已复制", subtitle = shortUrl)
+                                        }
                                     },
                                 )
                             }
@@ -325,234 +256,7 @@ fun SurlScreen(
                             MochiListButton(
                                 text = if (state.loadingMore) "正在加载更多…" else "加载更多",
                                 centered = true,
-                                onClick = {
-                                    scope.launch {
-                                        store.loadMore()
-                                            .onFailure { err ->
-                                                toast.show("加载更多失败", subtitle = err.message)
-                                            }
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Level-2 read-only detail sheet
-        MochiSheet(state = detailSheet) {
-            if (detailLink != null) {
-                val cs = MochiTheme.colorScheme
-                val cardBg = if (cs.isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
-                val sheetListColors = MochiListDefaults.colors(container = cardBg)
-                val shortUrl = state.config.shortUrlOf(detailLink.slug)
-                val shareIcon = if (rememberMochiLucideIcon("share-2") != null) "share-2" else "external-link"
-
-                MochiSheetHeader(
-                    title = "短链详情",
-                    actions = {
-                        MochiBarIconButton(
-                            onClick = { detailSheet.hide() },
-                            modifier = Modifier.semantics { contentDescription = "关闭" },
-                        ) {
-                            MochiLucideIcon("x")
-                        }
-                    },
-                )
-                MochiSheetContent {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.padding(bottom = 16.dp),
-                    ) {
-                        if (shortUrl.isNotBlank()) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(MochiRoundedRectangle(20.dp))
-                                    .background(cardBg)
-                                    .padding(16.dp),
-                            ) {
-                                SurlQrCodeView(content = shortUrl, size = 152.dp)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier
-                                        .clip(MochiCapsule)
-                                        .background(cs.primary.copy(alpha = if (cs.isDark) 0.22f else 0.12f))
-                                        .clickable { copyShortUrl(detailLink, false) }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                ) {
-                                    Text(
-                                        text = shortUrl,
-                                        style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
-                                        color = cs.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    MochiLucideIcon("copy", size = 14.dp, tint = cs.primary)
-                                }
-                            }
-                        }
-
-                        MochiListSection(
-                            header = "短链信息",
-                            colors = sheetListColors,
-                        ) {
-                            MochiListRow(
-                                title = "短码",
-                                trailing = {
-                                    MochiPill(
-                                        text = "/${detailLink.slug}",
-                                        tint = cs.primary,
-                                        maxWidth = 160.dp,
-                                    )
-                                },
-                            )
-                            MochiListRow(
-                                title = "备注",
-                                trailing = {
-                                    Text(
-                                        text = detailLink.note.ifBlank { "无备注" },
-                                        style = MochiTheme.textStyles.body,
-                                        color = if (detailLink.note.isBlank()) cs.onSurfaceVariant else cs.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                            )
-                            MochiListRow(
-                                title = "创建时间",
-                                trailing = {
-                                    Text(
-                                        text = SurlVisuals.formatCreatedAt(detailLink.createdAt),
-                                        style = MochiTheme.textStyles.body,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                    )
-                                },
-                            )
-                        }
-
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MochiRoundedRectangle(18.dp))
-                                .background(cardBg)
-                                .clickable {
-                                    clipboardHelper.copy("surl_origin_url", detailLink.url)
-                                    toast.show("已复制原链")
-                                }
-                                .padding(14.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "目标链接",
-                                    style = MochiTheme.textStyles.footnote,
-                                    color = cs.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = "点击复制",
-                                    style = MochiTheme.textStyles.footnote,
-                                    color = cs.primary,
-                                )
-                            }
-                            Text(
-                                text = detailLink.url,
-                                style = MochiTheme.textStyles.footnote,
-                                color = cs.onSurface,
-                            )
-                        }
-
-                        MochiButton(
-                            onClick = { copyShortUrl(detailLink, false) },
-                            enabled = shortUrl.isNotBlank(),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("复制短链")
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            DetailActionTile(
-                                label = "打开",
-                                iconName = "external-link",
-                                tint = MochiPalette.Blue.resolve(cs.isDark),
-                                containerColor = cardBg,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    try {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(detailLink.url)).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(intent)
-                                    } catch (_: ActivityNotFoundException) {
-                                        clipboardHelper.copy("surl_origin_url", detailLink.url)
-                                        toast.show("未能打开浏览器，已复制链接")
-                                    } catch (_: Exception) {
-                                        clipboardHelper.copy("surl_origin_url", detailLink.url)
-                                        toast.show("未能打开链接，已复制")
-                                    }
-                                },
-                            )
-                            DetailActionTile(
-                                label = "分享",
-                                iconName = shareIcon,
-                                tint = MochiPalette.Teal.resolve(cs.isDark),
-                                containerColor = cardBg,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    if (shortUrl.isBlank()) return@DetailActionTile
-                                    try {
-                                        val send = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, shortUrl)
-                                        }
-                                        val chooser = Intent.createChooser(send, "分享短链").apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(chooser)
-                                    } catch (_: Exception) {
-                                        clipboardHelper.copy("short_url", shortUrl)
-                                        toast.show("未能唤起分享，已复制短链")
-                                    }
-                                },
-                            )
-                            DetailActionTile(
-                                label = "编辑",
-                                iconName = "pencil",
-                                tint = MochiPalette.Orange.resolve(cs.isDark),
-                                containerColor = cardBg,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    detailSheet.hide()
-                                    editingLink = detailLink
-                                    editUrlInput = detailLink.url
-                                    editNoteInput = detailLink.note
-                                    editFormError = null
-                                    editSheet.show()
-                                },
-                            )
-                            DetailActionTile(
-                                label = "删除",
-                                iconName = "trash-2",
-                                tint = MochiPalette.Red.resolve(cs.isDark),
-                                labelColor = MochiPalette.Red.resolve(cs.isDark),
-                                containerColor = cardBg,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    detailSheet.hide()
-                                    pendingDelete = detailLink
-                                },
+                                onClick = { scope.launch { store.loadMore() } },
                             )
                         }
                     }
@@ -806,122 +510,10 @@ fun SurlScreen(
                 pendingDelete = null
                 scope.launch {
                     store.delete(slug)
-                        .onSuccess {
-                            if (detailSlug == slug) detailSlug = null
-                            toast.show("已删除 · $slug")
-                        }
+                        .onSuccess { toast.show("已删除 · $slug") }
                         .onFailure { err -> toast.show("删除失败", subtitle = err.message) }
                 }
             },
         ),
     )
-}
-
-@Composable
-private fun SurlFaviconBadge(
-    url: String,
-    imageLoader: ImageLoader,
-) {
-    val cs = MochiTheme.colorScheme
-    val candidates = remember(url) { SurlVisuals.faviconCandidates(url) }
-    var stage by remember(candidates) { mutableIntStateOf(0) }
-    var loaded by remember(candidates) { mutableStateOf(false) }
-
-    val shape = MochiRoundedRectangle(10.dp)
-    val bg = if (cs.isDark) Color.White.copy(alpha = 0.08f) else cs.onSurface.copy(alpha = 0.06f)
-    val border = if (cs.isDark) Color.White.copy(alpha = 0.10f) else cs.onSurface.copy(alpha = 0.08f)
-    val fallbackIcon = if (rememberMochiLucideIcon("globe") != null) "globe" else "link"
-
-    Box(
-        modifier = Modifier
-            .size(34.dp)
-            .clip(shape)
-            .background(bg)
-            .mochiBorder(0.5.dp, border, shape),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (!loaded) {
-            MochiLucideIcon(
-                name = fallbackIcon,
-                size = 16.dp,
-                tint = cs.onSurfaceVariant,
-            )
-        }
-        if (stage < candidates.size) {
-            AsyncImage(
-                model = candidates[stage],
-                imageLoader = imageLoader,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                onSuccess = { loaded = true },
-                onError = {
-                    loaded = false
-                    stage += 1
-                },
-                modifier = Modifier
-                    .size(20.dp)
-                    .clip(MochiRoundedRectangle(4.dp)),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SurlCopyIconButton(
-    copied: Boolean,
-    onClick: () -> Unit,
-) {
-    val cs = MochiTheme.colorScheme
-    val green = MochiPalette.Green.resolve(cs.isDark)
-    val tint = if (copied) green else cs.primary
-    val bg = when {
-        copied -> green.copy(alpha = if (cs.isDark) 0.22f else 0.14f)
-        cs.isDark -> Color.White.copy(alpha = 0.10f)
-        else -> cs.primary.copy(alpha = 0.10f)
-    }
-
-    Box(
-        modifier = Modifier
-            .size(34.dp)
-            .clip(MochiCapsule)
-            .background(bg)
-            .clickable(onClick = onClick)
-            .semantics { contentDescription = "复制短链" },
-        contentAlignment = Alignment.Center,
-    ) {
-        MochiLucideIcon(
-            name = if (copied) "check" else "copy",
-            size = 16.dp,
-            tint = tint,
-        )
-    }
-}
-
-@Composable
-private fun DetailActionTile(
-    label: String,
-    iconName: String,
-    tint: Color,
-    containerColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    labelColor: Color = MochiTheme.colorScheme.onSurface,
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = modifier
-            .clip(MochiRoundedRectangle(14.dp))
-            .background(containerColor)
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-    ) {
-        MochiLucideIcon(name = iconName, size = 18.dp, tint = tint)
-        Text(
-            text = label,
-            style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.Medium),
-            color = labelColor,
-            maxLines = 1,
-        )
-    }
 }

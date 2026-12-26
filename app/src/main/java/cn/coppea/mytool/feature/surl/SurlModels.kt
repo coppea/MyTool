@@ -2,9 +2,6 @@ package cn.coppea.mytool.feature.surl
 
 import cn.coppea.mytool.core.network.BaseUrl
 import java.net.URI
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -86,7 +83,6 @@ data class SurlUiState(
 object SurlVisuals {
     private val SCHEME_RE = Regex("^https?://", RegexOption.IGNORE_CASE)
     private val WWW_RE = Regex("^www\\.", RegexOption.IGNORE_CASE)
-    private val CREATED_AT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.getDefault())
 
     fun extractHost(url: String): String =
         runCatching { URI(url.trim()).host }
@@ -97,32 +93,6 @@ object SurlVisuals {
 
     fun displayTitle(link: SurlLink): String =
         link.note.trim().ifEmpty { extractHost(link.url).ifEmpty { link.slug } }
-
-    fun displaySubtitle(link: SurlLink): String {
-        val compact = compactUrl(link.url)
-        if (link.note.isNotBlank()) return compact
-        val host = extractHost(link.url)
-        return if (host.isNotBlank() && compact.startsWith(host, ignoreCase = true)) {
-            compact.substring(host.length)
-        } else {
-            compact
-        }
-    }
-
-    fun faviconCandidates(url: String): List<String> {
-        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return emptyList()
-        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return emptyList()
-        if (scheme != "http" && scheme != "https") return emptyList()
-        val host = uri.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return emptyList()
-        val portSuffix = if (uri.port > 0) ":${uri.port}" else ""
-        val origin = "$scheme://$host$portSuffix"
-        return listOf("$origin/favicon.ico", "$origin/apple-touch-icon.png")
-    }
-
-    fun formatCreatedAt(epochMs: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
-        if (epochMs <= 0L) return "—"
-        return Instant.ofEpochMilli(epochMs).atZone(zoneId).format(CREATED_AT_FMT)
-    }
 
     fun compactUrl(url: String): String {
         val trimmed = url.trim()
