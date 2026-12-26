@@ -119,8 +119,7 @@ fun HomeScreen(
         ) {
             Text(
                 text = if (checking) "检查中…" else updater.localTag,
-                style = MochiTheme.textStyles.footnote,
-                textAlign = TextAlign.Center,
+                style = MochiTheme.textStyles.footnote.copy(textAlign = TextAlign.Center),
                 color = MochiTheme.colorScheme.onSurfaceVariant,
             )
         }
