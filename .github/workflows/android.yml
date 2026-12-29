@@ -50,7 +50,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
         with:
-          gradle-version: '9.3.0'
+          gradle-version: '9.9.4'
           cache-read-only: true
 
       - name: 下载并校验固定版本 mihomo 用于内核校验
@@ -97,7 +97,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
         with:
-          gradle-version: '9.3.0'
+          gradle-version: '9.9.4'
 
       - name: 检查签名 Secrets
         id: guard
