@@ -74,6 +74,9 @@ class GhpicClient(
         fileName: String,
     ): GhpicUploadResult = withContext(Dispatchers.IO) {
         ensureReady(config)
+        if (bytes.size > GhpicImageProcessor.MAX_RAW_BYTES) {
+            throw GhpicApiException(GhpicImageProcessor.OVERSIZE_MESSAGE)
+        }
         val dir = config.normalizedDir
         val path = if (dir.isNotEmpty()) "$dir/$fileName" else fileName
         val url = contentsUrl(config, path)

@@ -9,6 +9,7 @@ import cn.coppea.mytool.feature.ghpic.GhpicClient
 import cn.coppea.mytool.feature.ghpic.GhpicConfig
 import cn.coppea.mytool.feature.ghpic.GhpicHistoryItem
 import cn.coppea.mytool.feature.ghpic.GhpicHistoryStorage
+import cn.coppea.mytool.feature.ghpic.GhpicImageProcessor
 import cn.coppea.mytool.feature.ghpic.GhpicPreparedImage
 import cn.coppea.mytool.feature.ghpic.GhpicRemoteImage
 import cn.coppea.mytool.feature.ghpic.GhpicStore
@@ -16,10 +17,12 @@ import cn.coppea.mytool.feature.ghpic.GhpicUploadResult
 import cn.coppea.mytool.feature.ghpic.GhpicUrls
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Base64
@@ -282,6 +285,42 @@ class GhpicTest {
         }
         assertTrue(cancelledUpload)
         assertEquals(null, store.state.value.uploadingLabel)
+    }
+
+    @Test
+    fun imageProcessorBoundsRawReadsDecodeDimensionsAndUploadSize() = runTest {
+        val exact = GhpicImageProcessor.readBoundedBytes(ByteArrayInputStream(byteArrayOf(1, 2, 3, 4)), maxBytes = 4)
+        assertEquals(listOf<Byte>(1, 2, 3, 4), exact.toList())
+
+        var threwOnOversizeRead = false
+        try {
+            GhpicImageProcessor.readBoundedBytes(ByteArrayInputStream(ByteArray(5)), maxBytes = 4)
+        } catch (_: IllegalArgumentException) {
+            threwOnOversizeRead = true
+        }
+        assertTrue(threwOnOversizeRead)
+
+        assertTrue(GhpicImageProcessor.isWithinDecodeLimits(4032, 3024))
+        assertTrue(GhpicImageProcessor.isWithinDecodeLimits(5000, 5000))
+        assertTrue(GhpicImageProcessor.isWithinDecodeLimits(8192, 3000))
+        assertFalse(GhpicImageProcessor.isWithinDecodeLimits(0, 100))
+        assertFalse(GhpicImageProcessor.isWithinDecodeLimits(100, -1))
+        assertFalse(GhpicImageProcessor.isWithinDecodeLimits(8193, 100))
+        assertFalse(GhpicImageProcessor.isWithinDecodeLimits(100, 8193))
+        assertFalse(GhpicImageProcessor.isWithinDecodeLimits(6000, 5000))
+        assertFalse(GhpicImageProcessor.isWithinDecodeLimits(65535, 65535))
+
+        var threwOnOversizeUpload = false
+        try {
+            GhpicClient(OkHttpClient()).uploadImage(
+                GhpicConfig(token = "tok", owner = "alice", repo = "pics"),
+                ByteArray(GhpicImageProcessor.MAX_RAW_BYTES + 1),
+                "huge.png",
+            )
+        } catch (_: GhpicApiException) {
+            threwOnOversizeUpload = true
+        }
+        assertTrue(threwOnOversizeUpload)
     }
 
     private class FakeGhpicApi : GhpicApi {

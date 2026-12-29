@@ -5,6 +5,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import cn.coppea.mytool.core.navigation.AppRoute
 import cn.coppea.mytool.core.registry.FeatureId
@@ -24,6 +28,11 @@ import cn.coppea.mytool.feature.subconv.SubConvScreen
 import cn.coppea.mytool.feature.subs.SubsEditorScreen
 import cn.coppea.mytool.feature.subs.SubsScreen
 import cn.coppea.mytool.feature.surl.SurlScreen
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.launch
+import ui.feice.mochi.basic.MochiDialog
+import ui.feice.mochi.basic.MochiDialogAction
+import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiToastHost
 import ui.feice.mochi.basic.rememberMochiToastState
 import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
@@ -34,11 +43,19 @@ import ui.feice.mochi.navigation.MochiCompactTitleScaffold
 import ui.feice.mochi.navigation.typed.MochiTypedNavHost
 import ui.feice.mochi.navigation.typed.rememberMochiTypedNavigator
 
+private data class PendingBiliShare(
+    val rawText: String,
+    val targetLabel: String,
+    val totalCount: Int,
+)
+
 @Composable
 fun MyToolsApp(container: AppContainer) {
     MyToolsTheme {
         val nav = rememberMochiTypedNavigator(AppRoute.Home)
         val toast = rememberMochiToastState()
+        val scope = rememberCoroutineScope()
+        var pendingShare by remember { mutableStateOf<PendingBiliShare?>(null) }
 
         val backTitle: (String) -> String = { route ->
             when (val decoded = nav.decodeRoute(route)) {
@@ -58,7 +75,8 @@ fun MyToolsApp(container: AppContainer) {
             container.sharedEvents.collect { event ->
                 if (event == null) return@collect
                 container.consumeSharedText(event.id)
-                if (BiliRefs.looksBili(event.text)) {
+                val refs = BiliRefs.refsOf(event.text)
+                if (refs.isNotEmpty()) {
                     val currentRoute = runCatching {
                         nav.decodeRoute(nav.mochiNavigator.current)
                     }.getOrNull()
@@ -68,20 +86,14 @@ fun MyToolsApp(container: AppContainer) {
                         currentRoute is AppRoute.BiliDetail -> nav.pop()
                         else -> nav.push(AppRoute.Feature(FeatureId.BILI.key))
                     }
-                    val feedback = container.biliStore.submitFromText(
-                        event.text,
-                        emptyMessage = "未识别到 B 站链接",
-                    )
-                    if (feedback.openDetail != null) {
-                        toast.show(feedback.message)
-                        val afterRoute = runCatching {
-                            nav.decodeRoute(nav.mochiNavigator.current)
-                        }.getOrNull()
-                        if (afterRoute is AppRoute.Feature && afterRoute.featureKey == FeatureId.BILI.key) {
-                            nav.push(AppRoute.BiliDetail(bv = feedback.openDetail.first, p = feedback.openDetail.second))
-                        }
-                    } else if (feedback.message.isNotBlank()) {
-                        toast.show(feedback.message)
+                    if (!container.biliStore.state.value.config.isReady) {
+                        toast.show("请先配置总结服务地址")
+                    } else {
+                        pendingShare = PendingBiliShare(
+                            rawText = event.text,
+                            targetLabel = refs.first().key,
+                            totalCount = refs.size,
+                        )
                     }
                 } else {
                     toast.show("未识别到 B 站链接")
@@ -315,6 +327,46 @@ fun MyToolsApp(container: AppContainer) {
                     )
                 }
             }
+
+            val sharePrompt = pendingShare
+            MochiDialog(
+                visible = sharePrompt != null,
+                onDismissRequest = { pendingShare = null },
+                title = "提交 B 站总结？",
+                message = when {
+                    sharePrompt == null -> ""
+                    sharePrompt.totalCount > 1 ->
+                        "收到外部分享的 ${sharePrompt.totalCount} 条 B 站链接，确认提交第 1 条（${sharePrompt.targetLabel}）到总结服务吗？"
+                    else ->
+                        "收到外部分享的 B 站链接（${sharePrompt.targetLabel}），确认提交到总结服务吗？"
+                },
+                actions = persistentListOf(
+                    MochiDialogAction("取消", MochiDialogActionRole.Cancel) {
+                        pendingShare = null
+                    },
+                    MochiDialogAction("提交总结", MochiDialogActionRole.Default) {
+                        val chosen = sharePrompt ?: return@MochiDialogAction
+                        pendingShare = null
+                        scope.launch {
+                            val feedback = container.biliStore.submitFromText(
+                                chosen.rawText,
+                                emptyMessage = "未识别到 B 站链接",
+                            )
+                            if (feedback.openDetail != null) {
+                                toast.show(feedback.message)
+                                val afterRoute = runCatching {
+                                    nav.decodeRoute(nav.mochiNavigator.current)
+                                }.getOrNull()
+                                if (afterRoute is AppRoute.Feature && afterRoute.featureKey == FeatureId.BILI.key) {
+                                    nav.push(AppRoute.BiliDetail(bv = feedback.openDetail.first, p = feedback.openDetail.second))
+                                }
+                            } else if (feedback.message.isNotBlank()) {
+                                toast.show(feedback.message)
+                            }
+                        }
+                    },
+                ),
+            )
 
             // Placed outside NavHost so toasts survive push/pop transitions
             MochiToastHost(toast)

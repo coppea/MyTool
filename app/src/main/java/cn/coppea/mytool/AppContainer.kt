@@ -91,7 +91,7 @@ class AppContainer(context: Context) {
     }
 
     fun publishSharedText(text: String) {
-        val clean = text.trim()
+        val clean = text.take(MAX_SHARED_TEXT_CHARS).trim()
         if (clean.isEmpty()) return
         _sharedEvents.value = SharedTextEvent(nextSharedEventId.getAndIncrement(), clean)
     }
@@ -101,5 +101,9 @@ class AppContainer(context: Context) {
         if (current.id == id) {
             _sharedEvents.value = null
         }
+    }
+
+    companion object {
+        const val MAX_SHARED_TEXT_CHARS = 8_192
     }
 }
